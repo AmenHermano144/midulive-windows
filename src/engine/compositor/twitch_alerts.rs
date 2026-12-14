@@ -153,32 +153,8 @@ impl Compositor {
         let y = source.y + (source.h - h) / 2.0 + pose.drop * (h * 0.4).clamp(16.0, 64.0);
         let opacity = source.opacity * pose.opacity;
         let size = style.size.clamp(8.0, 400.0) * fit;
-        let radius = (size as f64 * CHAT_RADIUS) as f32;
-        let blur = (size * 0.6).clamp(6.0, 48.0);
-        self.twitch_layers.push(Layer {
-            content: LayerContent::Color(0),
-            x: x - blur * 1.5,
-            y: y - blur * 1.5 + blur * 0.45,
-            w: w + blur * 3.0,
-            h: h + blur * 3.0,
-            opacity: opacity * style.bg_opacity.clamp(0.0, 1.0),
-            region: FULL_REGION,
-            fx: LayerFx {
-                shape: Some(Shape { w, h, radius, border: 0.0, border_rgb: 0 }),
-                shadow: Some((blur, 0.45)),
-                ..LayerFx::default()
-            },
-        });
-        self.twitch_layers.push(Layer {
-            content: LayerContent::Frame(LayerFrame::Raster(frame)),
-            x,
-            y,
-            w,
-            h,
-            opacity,
-            region: FULL_REGION,
-            fx: LayerFx::default(),
-        });
+        let shadow_opacity = opacity * style.bg_opacity.clamp(0.0, 1.0);
+        push_card(&mut self.twitch_layers, frame, (x, y, w, h), size, opacity, shadow_opacity);
         self.twitch_preview_only |= alert.test;
     }
 }

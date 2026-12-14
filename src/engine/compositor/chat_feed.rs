@@ -173,17 +173,11 @@ impl Feed {
         let (mut w, mut h) = (source.w.round(), source.h.round());
         if style.background == ChatBackground::Panel {
             layers.push(Layer {
-                content: LayerContent::Color(style.bg_rgb),
-                x,
-                y,
-                w,
-                h,
-                opacity: source.opacity * style.bg_opacity,
-                region: FULL_REGION,
                 fx: LayerFx {
                     shape: Some(Shape { w, h, radius: style.bg_radius, border: 0.0, border_rgb: 0 }),
                     ..LayerFx::default()
                 },
+                ..Layer::at(LayerContent::Color(style.bg_rgb), x, y, w, h, source.opacity * style.bg_opacity)
             });
             let pad = (style.size * 0.6).round();
             (x, y, w, h) = (x + pad, y + pad, w - pad * 2.0, h - pad * 2.0);

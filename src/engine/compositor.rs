@@ -414,6 +414,44 @@ pub struct Layer {
 
 const FULL_REGION: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
+impl Layer {
+    /// `content` entero en un rectángulo del lienzo, sin efectos.
+    fn at(content: LayerContent, x: f32, y: f32, w: f32, h: f32, opacity: f32) -> Self {
+        Self { content, x, y, w, h, opacity, region: FULL_REGION, fx: LayerFx::default() }
+    }
+}
+
+/// Tarjeta (mensaje del chat, alerta) en `rect` con una sombra suave de su
+/// forma debajo, para que se lea sobre lo que tape. `size`: tamaño del texto
+/// en el lienzo, del que salen el radio de las esquinas y el desenfoque.
+fn push_card(
+    layers: &mut Vec<Layer>,
+    card: std::rc::Rc<Raster>,
+    (x, y, w, h): (f32, f32, f32, f32),
+    size: f32,
+    opacity: f32,
+    shadow_opacity: f32,
+) {
+    let radius = (size as f64 * CHAT_RADIUS) as f32;
+    let blur = (size * 0.6).clamp(6.0, 48.0);
+    layers.push(Layer {
+        fx: LayerFx {
+            shape: Some(Shape { w, h, radius, border: 0.0, border_rgb: 0 }),
+            shadow: Some((blur, 0.45)),
+            ..LayerFx::default()
+        },
+        ..Layer::at(
+            LayerContent::Color(0),
+            x - blur * 1.5,
+            y - blur * 1.5 + blur * 0.45,
+            w + blur * 3.0,
+            h + blur * 3.0,
+            shadow_opacity,
+        )
+    });
+    layers.push(Layer::at(LayerContent::Frame(LayerFrame::Raster(card)), x, y, w, h, opacity));
+}
+
 /// Formato de color del buffer de destino.
 #[derive(Clone, Copy)]
 struct Format {
@@ -897,16 +935,7 @@ impl Compositor {
                 }
                 SourceKind::Color { rgb } => {
                     self.note_size(source.id, (source.w, source.h));
-                    layers.push(Layer {
-                        content: LayerContent::Color(*rgb),
-                        x: source.x,
-                        y: source.y,
-                        w: source.w,
-                        h: source.h,
-                        opacity: source.opacity,
-                        region: FULL_REGION,
-                        fx: LayerFx::default(),
-                    });
+                    layers.push(Layer::at(LayerContent::Color(*rgb), source.x, source.y, source.w, source.h, source.opacity));
                     continue;
                 }
                 SourceKind::Image { path } => {
@@ -1177,34 +1206,8 @@ impl Compositor {
                 self.chat_rect = Some((x, y, w, h));
             }
             let y = y + pose.drop * (h * 0.24).clamp(14.0, 36.0);
-            // Sombra suave con la forma de la tarjeta, para que se lea sobre lo que tape.
             let size = style.size.clamp(8.0, 400.0) * fit;
-            let radius = (size as f64 * CHAT_RADIUS) as f32;
-            let blur = (size * 0.6).clamp(6.0, 48.0);
-            layers.push(Layer {
-                content: LayerContent::Color(0),
-                x: x - blur * 1.5,
-                y: y - blur * 1.5 + blur * 0.45,
-                w: w + blur * 3.0,
-                h: h + blur * 3.0,
-                opacity,
-                region: FULL_REGION,
-                fx: LayerFx {
-                    shape: Some(Shape { w, h, radius, border: 0.0, border_rgb: 0 }),
-                    shadow: Some((blur, 0.45)),
-                    ..LayerFx::default()
-                },
-            });
-            layers.push(Layer {
-                content: LayerContent::Frame(LayerFrame::Raster(frame)),
-                x,
-                y,
-                w,
-                h,
-                opacity,
-                region: FULL_REGION,
-                fx: LayerFx::default(),
-            });
+            push_card(layers, frame, (x, y, w, h), size, opacity, opacity);
         }
     }
 
@@ -1429,16 +1432,7 @@ impl Compositor {
     }
 
     fn full_canvas_layer(&self, content: LayerContent, opacity: f32) -> Layer {
-        Layer {
-            content,
-            x: 0.0,
-            y: 0.0,
-            w: self.canvas.0 as f32,
-            h: self.canvas.1 as f32,
-            opacity,
-            region: FULL_REGION,
-            fx: LayerFx::default(),
-        }
+        Layer::at(content, 0.0, 0.0, self.canvas.0 as f32, self.canvas.1 as f32, opacity)
     }
 
     /// Preview a partir de la salida de programa ya renderizada (una sola capa).
