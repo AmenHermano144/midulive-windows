@@ -6,7 +6,7 @@ use objc2_core_audio_types::{
     AudioBuffer, AudioBufferList, kAudioFormatFlagIsFloat, kAudioFormatFlagIsNonInterleaved,
     kAudioFormatFlagIsSignedInteger,
 };
-use objc2_core_foundation::{CFArray, CFBoolean, CFData, CFDictionary, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFArray, CFBoolean, CFData, CFDictionary, CFString, CFType};
 use objc2_core_media::{
     CMAudioFormatDescriptionGetStreamBasicDescription, CMBlockBuffer, CMClock, CMSampleBuffer, CMSyncConvertTime,
     CMTime, CMTimeFlags, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms,
@@ -237,22 +237,22 @@ impl SampleBufferExt for CMSampleBuffer {
             count: 0,
             buffers: [AudioBuffer { mNumberChannels: 0, mDataByteSize: 0, mData: std::ptr::null_mut() }; 8],
         };
-        let mut block: *mut CMBlockBuffer = std::ptr::null_mut();
-        // SAFETY: `list` tiene sitio para `needed` bytes (comprobado arriba) y
-        // `block` recibe el bloque retenido que mantiene vivos los datos.
-        let status = unsafe {
-            self.audio_buffer_list_with_retained_block_buffer(
-                std::ptr::null_mut(),
-                (&raw mut list).cast::<AudioBufferList>(),
-                needed,
-                None,
-                None,
-                ALIGN,
-                &mut block,
-            )
+        // SAFETY: `list` tiene sitio para `needed` bytes (comprobado arriba) y la
+        // salida recibe, retenido (+1), el bloque que mantiene vivos los datos
+        // hasta el final de la función.
+        let (status, _keep) = unsafe {
+            crate::cf::create(|block: NonNull<*mut CMBlockBuffer>| {
+                self.audio_buffer_list_with_retained_block_buffer(
+                    std::ptr::null_mut(),
+                    (&raw mut list).cast::<AudioBufferList>(),
+                    needed,
+                    None,
+                    None,
+                    ALIGN,
+                    block.as_ptr(),
+                )
+            })
         };
-        // SAFETY: con éxito, `block` llega retenido (+1); se suelta al salir.
-        let _keep = NonNull::new(block).map(|b| unsafe { CFRetained::from_raw(b) });
         if status != 0 {
             return Err(AudioReadError { status, needed });
         }

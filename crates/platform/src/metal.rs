@@ -81,13 +81,11 @@ pub struct MetalTextureCache {
 
 impl MetalTextureCache {
     pub fn new(device: &ProtocolObject<dyn MTLDevice>) -> Option<Self> {
-        let mut raw: *mut CVMetalTextureCache = std::ptr::null_mut();
-        // SAFETY: dispositivo válido y puntero de salida a una variable local.
-        let status = unsafe { CVMetalTextureCache::create(None, None, device, None, NonNull::from(&mut raw)) };
-        let ptr = NonNull::new(raw)?;
-        // SAFETY: `CVMetalTextureCacheCreate` devuelve la caché retenida (+1).
-        let cache = unsafe { CFRetained::from_raw(ptr) };
-        (status == 0).then_some(Self { cache })
+        // SAFETY: dispositivo válido; `CVMetalTextureCacheCreate` deja la caché
+        // con +1 (o nula).
+        let (status, cache) = unsafe { crate::cf::create(|cache| CVMetalTextureCache::create(None, None, device, None, cache)) };
+        let cache = cache.filter(|_| status == 0)?;
+        Some(Self { cache })
     }
 
     pub fn texture(
@@ -104,27 +102,24 @@ impl MetalTextureCache {
         }
         let attrs = dict();
         set_i32(&attrs, crate::consts::kCVMetalTextureUsage(), usage.bits() as i32);
-        let mut raw: *mut CVMetalTexture = std::ptr::null_mut();
-        // SAFETY: caché, buffer y diccionario válidos; `raw` es salida local.
-        let status = unsafe {
-            CVMetalTextureCache::create_texture_from_image(
-                None,
-                &self.cache,
-                &buffer.0,
-                Some(as_cfdict(&attrs)),
-                format,
-                width,
-                height,
-                plane,
-                NonNull::from(&mut raw),
-            )
+        // SAFETY: caché, buffer y diccionario válidos; `CreateTextureFromImage`
+        // deja el `CVMetalTexture` con +1 (o nulo).
+        let (status, cv) = unsafe {
+            crate::cf::create(|cv| {
+                CVMetalTextureCache::create_texture_from_image(
+                    None,
+                    &self.cache,
+                    &buffer.0,
+                    Some(as_cfdict(&attrs)),
+                    format,
+                    width,
+                    height,
+                    plane,
+                    cv,
+                )
+            })
         };
-        let ptr = NonNull::new(raw)?;
-        // SAFETY: `CreateTextureFromImage` devuelve el `CVMetalTexture` con +1.
-        let cv = unsafe { CFRetained::from_raw(ptr) };
-        if status != 0 {
-            return None;
-        }
+        let cv = cv.filter(|_| status == 0)?;
         let texture = CVMetalTextureGetTexture(&cv)?;
         Some(CachedTexture { _cv: cv, texture })
     }

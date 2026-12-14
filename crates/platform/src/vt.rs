@@ -76,25 +76,25 @@ impl CompressionSession {
         let source = source.map(|(w, h, format)| crate::cv::buffer_attributes(w, h, format));
         let output: Arc<Output> = Arc::new(on_output);
         let output = NonNull::from(Box::leak(Box::new(output)));
-        let mut session: *mut VTCompressionSession = std::ptr::null_mut();
-        // SAFETY: el callback recibe `output`, que vive hasta el Drop de la sesión
-        // (o se libera aquí si no se crea); la salida es una variable local.
-        let status = unsafe {
-            VTCompressionSession::create(
-                None,
-                width,
-                height,
-                codec,
-                encoder_spec,
-                source.as_ref().map(crate::cf::as_cfdict),
-                None,
-                Some(output_callback),
-                output.as_ptr().cast(),
-                NonNull::from(&mut session),
-            )
+        // SAFETY: Create deja la sesión con +1 (o nula). El callback recibe
+        // `output`, que vive hasta el Drop de la sesión (o se libera aquí si no
+        // se crea).
+        let (status, session) = unsafe {
+            crate::cf::create(|session| {
+                VTCompressionSession::create(
+                    None,
+                    width,
+                    height,
+                    codec,
+                    encoder_spec,
+                    source.as_ref().map(crate::cf::as_cfdict),
+                    None,
+                    Some(output_callback),
+                    output.as_ptr().cast(),
+                    session,
+                )
+            })
         };
-        // SAFETY: Create devuelve la sesión con +1 (o nula), también si falla.
-        let session = NonNull::new(session).map(|session| unsafe { CFRetained::from_raw(session) });
         match session {
             Some(session) if status == 0 => Ok(Self { session, output, invalidated: Arc::new(AtomicBool::new(false)) }),
             session => {
@@ -119,13 +119,12 @@ impl CompressionSession {
 
     /// Lee una propiedad.
     pub fn get(&self, key: &CFString) -> Option<CFRetained<CFType>> {
-        let mut value: *const CFType = std::ptr::null();
-        // SAFETY: la salida es un puntero a CFTypeRef local.
-        let status = unsafe { VTSessionCopyProperty(&self.session, key, None, (&raw mut value).cast()) };
-        let value = NonNull::new(value.cast_mut())?;
-        // SAFETY: Copy devuelve el valor con +1.
-        let value = unsafe { CFRetained::from_raw(value) };
-        (status == 0).then_some(value)
+        // SAFETY: sesión y clave válidas; Copy deja en la salida (un CFTypeRef)
+        // el valor con +1 (o nulo).
+        let (status, value) = unsafe {
+            crate::cf::create::<CFType>(|value| VTSessionCopyProperty(&self.session, key, None, value.as_ptr().cast()))
+        };
+        value.filter(|_| status == 0)
     }
 
     pub fn prepare(&self) -> i32 {

@@ -318,15 +318,10 @@ impl BufferPool {
             return None;
         }
         let attrs = buffer_attributes(width, height, pixel_format);
-        let mut pool: *mut CVPixelBufferPool = std::ptr::null_mut();
-        // SAFETY: diccionario válido y puntero de salida a una variable local.
-        let status = unsafe { CVPixelBufferPool::create(None, None, Some(as_cfdict(&attrs)), NonNull::from(&mut pool)) };
-        let pool = NonNull::new(pool)?;
-        // SAFETY: Create devuelve el pool con +1 (aunque falle después, se suelta).
-        let pool = unsafe { CFRetained::from_raw(pool) };
-        if status != 0 {
-            return None;
-        }
+        // SAFETY: diccionario válido; Create deja el pool con +1 (o nulo).
+        let (status, pool) =
+            unsafe { crate::cf::create(|pool| CVPixelBufferPool::create(None, None, Some(as_cfdict(&attrs)), pool)) };
+        let pool = pool.filter(|_| status == 0)?;
         Some(Self { pool, width, height, matrix })
     }
 
@@ -345,15 +340,9 @@ impl BufferPool {
     }
 
     fn create(&self) -> Option<CFRetained<CVPixelBuffer>> {
-        let mut buf: *mut CVPixelBuffer = std::ptr::null_mut();
-        // SAFETY: pool válido y puntero de salida a una variable local.
-        let status = unsafe { CVPixelBufferPool::create_pixel_buffer(None, &self.pool, NonNull::from(&mut buf)) };
-        let buf = NonNull::new(buf)?;
-        // SAFETY: CreatePixelBuffer devuelve el buffer con +1.
-        let buf = unsafe { CFRetained::from_raw(buf) };
-        if status != 0 {
-            return None;
-        }
+        // SAFETY: pool válido; CreatePixelBuffer deja el buffer con +1 (o nulo).
+        let (status, buf) = unsafe { crate::cf::create(|buf| CVPixelBufferPool::create_pixel_buffer(None, &self.pool, buf)) };
+        let buf = buf.filter(|_| status == 0)?;
         let mode = CVAttachmentMode::ShouldPropagate;
         let matrix = match self.matrix {
             ColorMatrix::Bt601 => consts::kCVImageBufferYCbCrMatrix_ITU_R_601_4(),

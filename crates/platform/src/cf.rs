@@ -1,9 +1,25 @@
 //! Utilidades de CoreFoundation.
 
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFMutableDictionary, CFNumber, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFMutableDictionary, CFNumber, CFRetained, CFString, CFType, Type};
 use objc2_foundation::{NSDictionary, NSString};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use std::ptr::NonNull;
+
+/// Llama a una función `Create`/`Copy` que deja su resultado en un puntero de
+/// salida y devuelve un estado. Algunas dejan el objeto aunque fallen: se
+/// adopta siempre, así se suelta también entonces.
+///
+/// # Safety
+/// `call` tiene que escribir en el puntero nulo o un `T` válido con +1 (la
+/// regla de `Create`), que pasa a ser del resultado.
+#[inline]
+pub(crate) unsafe fn create<T: Type>(call: impl FnOnce(NonNull<*mut T>) -> i32) -> (i32, Option<CFRetained<T>>) {
+    let mut out: *mut T = std::ptr::null_mut();
+    let status = call(NonNull::from(&mut out));
+    // SAFETY: por el contrato, `out` sigue nulo o es un `T` con +1 que se adopta.
+    (status, NonNull::new(out).map(|ptr| unsafe { CFRetained::from_raw(ptr) }))
+}
 
 /// Diccionario mutable de claves `CFString`.
 pub type Dict = CFRetained<CFMutableDictionary<CFString, CFType>>;
