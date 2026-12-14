@@ -187,10 +187,6 @@ impl Reader {
         self.audio.is_some()
     }
 
-    pub fn has_video(&self) -> bool {
-        self.video.is_some()
-    }
-
     /// Siguiente fotograma (`None` al acabar o sin vídeo).
     pub fn next_video(&self) -> Option<Retained<CMSampleBuffer>> {
         next(&self.reader, &self.video)

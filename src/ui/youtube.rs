@@ -134,14 +134,7 @@ impl YouTube {
                         if this.session != session {
                             return false;
                         }
-                        this.update_main(cx, move |m| match m.config.youtube.as_mut() {
-                            Some(acc) if acc.access_token != access || acc.refresh_token != refresh => {
-                                acc.access_token = access;
-                                acc.refresh_token = refresh;
-                                true
-                            }
-                            _ => false,
-                        });
+                        this.store_tokens(cx, access, refresh);
                         true
                     })
                     .unwrap_or(false);
@@ -364,14 +357,11 @@ impl YouTube {
     pub(super) fn sync_tokens(&self, cx: &mut App) {
         let Some(client) = &self.client else { return };
         let (access, refresh) = client.tokens();
-        self.update_main(cx, move |m| match m.config.youtube.as_mut() {
-            Some(acc) if acc.access_token != access || acc.refresh_token != refresh => {
-                acc.access_token = access;
-                acc.refresh_token = refresh;
-                true
-            }
-            _ => false,
-        });
+        self.store_tokens(cx, access, refresh);
+    }
+
+    fn store_tokens(&self, cx: &mut App, access: String, refresh: String) {
+        self.update_main(cx, |m| m.config.youtube.as_mut().is_some_and(|acc| acc.store_tokens(access, refresh)));
     }
 
     fn api_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {

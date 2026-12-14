@@ -1719,7 +1719,23 @@ pub struct YouTubeAccount {
     pub refresh_token: String,
 }
 
+/// Copia en una cuenta los tokens OAuth renovados. `false` si ya eran esos:
+/// no hace falta volver a guardar la configuración.
+fn replace_tokens(access_token: &mut String, refresh_token: &mut String, access: String, refresh: String) -> bool {
+    if *access_token == access && *refresh_token == refresh {
+        return false;
+    }
+    *access_token = access;
+    *refresh_token = refresh;
+    true
+}
+
 impl YouTubeAccount {
+    /// Guarda los tokens renovados; `false` si no cambiaron.
+    pub fn store_tokens(&mut self, access: String, refresh: String) -> bool {
+        replace_tokens(&mut self.access_token, &mut self.refresh_token, access, refresh)
+    }
+
     /// Página de YouTube Studio donde se prepara el directo de este canal.
     pub fn live_page(&self) -> Option<String> {
         let id = self.channel_id.trim();
@@ -1736,6 +1752,13 @@ pub struct TwitchAccount {
     pub display_name: String,
     pub access_token: String,
     pub refresh_token: String,
+}
+
+impl TwitchAccount {
+    /// Guarda los tokens renovados; `false` si no cambiaron.
+    pub fn store_tokens(&mut self, access: String, refresh: String) -> bool {
+        replace_tokens(&mut self.access_token, &mut self.refresh_token, access, refresh)
+    }
 }
 
 /// Preferencias de la ventana que se recuerdan entre sesiones.
@@ -2165,6 +2188,22 @@ mod tests {
         assert_eq!(account.live_page().as_deref(), Some("https://studio.youtube.com/channel/UCcanal/livestreaming"));
         account.channel_id.clear();
         assert_eq!(account.live_page(), None);
+    }
+
+    #[test]
+    fn store_tokens_only_reports_real_changes() {
+        let mut account = TwitchAccount {
+            user_id: "1".into(),
+            login: "canal".into(),
+            display_name: "Canal".into(),
+            access_token: "a".into(),
+            refresh_token: "r".into(),
+        };
+        assert!(!account.store_tokens("a".into(), "r".into()), "los mismos tokens no obligan a guardar");
+        assert!(account.store_tokens("a2".into(), "r".into()));
+        assert_eq!((account.access_token.as_str(), account.refresh_token.as_str()), ("a2", "r"));
+        assert!(account.store_tokens("a2".into(), "r2".into()), "basta con que cambie uno");
+        assert_eq!(account.refresh_token, "r2");
     }
 
     #[test]

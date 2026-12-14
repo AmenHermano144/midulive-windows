@@ -229,14 +229,7 @@ impl Twitch {
                         if this.session != session {
                             return false;
                         }
-                        this.update_main(cx, move |m| match m.config.twitch.as_mut() {
-                            Some(acc) if acc.access_token != access || acc.refresh_token != refresh => {
-                                acc.access_token = access;
-                                acc.refresh_token = refresh;
-                                true
-                            }
-                            _ => false,
-                        });
+                        this.store_tokens(cx, access, refresh);
                         true
                     })
                     .unwrap_or(false);
@@ -253,7 +246,6 @@ impl Twitch {
         self.badge_info = None;
         self.badge_images.clear();
         self.badge_pending.clear();
-        self.badge_failed.clear();
         self.badge_failed.clear();
         self.chat.update(cx, |c, cx| c.remove_platform(Platform::Twitch, cx));
         self.start_chat(cx);
@@ -466,14 +458,11 @@ impl Twitch {
     pub(super) fn sync_tokens(&self, cx: &mut App) {
         let Some(client) = &self.client else { return };
         let (access, refresh) = client.tokens();
-        self.update_main(cx, move |m| match m.config.twitch.as_mut() {
-            Some(acc) if acc.access_token != access || acc.refresh_token != refresh => {
-                acc.access_token = access;
-                acc.refresh_token = refresh;
-                true
-            }
-            _ => false,
-        });
+        self.store_tokens(cx, access, refresh);
+    }
+
+    fn store_tokens(&self, cx: &mut App, access: String, refresh: String) {
+        self.update_main(cx, |m| m.config.twitch.as_mut().is_some_and(|acc| acc.store_tokens(access, refresh)));
     }
 
     fn api_error(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
