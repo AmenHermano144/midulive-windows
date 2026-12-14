@@ -1403,6 +1403,24 @@ pub fn contain(rect: Rect, content: (f32, f32)) -> (Rect, f32) {
     ((x + (w - cw) / 2.0, y + (h - ch) / 2.0, cw, ch), scale)
 }
 
+/// Color 0xRRGGBB de "#RRGGBB", "RRGGBB" o "#RGB" (el `#` es opcional).
+pub fn parse_hex_color(text: &str) -> Option<u32> {
+    let hex = text.trim().trim_start_matches('#');
+    // `from_str_radix` admite un signo delante: sólo dígitos hexadecimales.
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        6 => Some(value),
+        3 => {
+            let (r, g, b) = ((value >> 8) & 0xF, (value >> 4) & 0xF, value & 0xF);
+            Some((r * 17) << 16 | (g * 17) << 8 | (b * 17))
+        }
+        _ => None,
+    }
+}
+
 impl Crop {
     pub fn is_empty(&self) -> bool {
         *self == Crop::default()
@@ -2238,6 +2256,19 @@ mod tests {
         assert_eq!(k.for_stream().key, "x", "sólo existe en Twitch");
     }
     use super::*;
+
+    #[test]
+    fn hex_colors() {
+        assert_eq!(parse_hex_color("#FF8800"), Some(0xFF8800));
+        assert_eq!(parse_hex_color("abc"), Some(0xAABBCC));
+        assert_eq!(parse_hex_color("fff"), Some(0xFFFFFF));
+        assert_eq!(parse_hex_color(" #0f0 "), Some(0x00FF00));
+        assert_eq!(parse_hex_color("#12345"), None);
+        assert_eq!(parse_hex_color("zzzzzz"), None);
+        assert_eq!(parse_hex_color(""), None);
+        assert_eq!(parse_hex_color("+ab"), None, "un signo no es un color");
+        assert_eq!(parse_hex_color("+abcde"), None);
+    }
 
     #[test]
     fn chat_sources_with_the_old_defaults_take_the_new_ones() {

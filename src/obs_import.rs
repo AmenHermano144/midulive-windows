@@ -9,7 +9,7 @@
 use crate::config::{
     AUDIO_BITRATES, COUNTDOWN_MAX_SECS, Config, Countdown, CountdownFont, CountdownFormat, CountdownWeight,
     Crop, Destination, EncoderKind, H264Profile, Platform, RateControl, Rect, Scene, Source,
-    SourceKind,
+    SourceKind, parse_hex_color,
 };
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -214,17 +214,6 @@ fn obs_color(v: &Value) -> Option<(u32, f32)> {
     let c = v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))? as u32;
     let (r, g, b, a) = (c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, c >> 24);
     Some(((r << 16) | (g << 8) | b, a as f32 / 255.0))
-}
-
-/// "fff", "#ffffff"…
-fn hex_color(text: &str) -> Option<u32> {
-    let hex = text.trim().trim_start_matches('#');
-    let hex = match hex.len() {
-        3 => hex.chars().flat_map(|c| [c, c]).collect(),
-        6 => hex.to_string(),
-        _ => return None,
-    };
-    u32::from_str_radix(&hex, 16).ok()
 }
 
 fn percent_decode(text: &str) -> String {
@@ -1060,7 +1049,7 @@ fn countdown_from_url(url: &str) -> Option<Countdown> {
     let mut countdown = Countdown { duration_secs: secs, ..Countdown::default() };
     let style = &mut countdown.style;
     style.size = COUNTDOWN_PAGE_FONT;
-    style.rgb = params.get("color").and_then(|c| hex_color(c)).unwrap_or(0xFFFFFF);
+    style.rgb = params.get("color").and_then(|c| parse_hex_color(c)).unwrap_or(0xFFFFFF);
     // La página muestra siempre HH:MM:SS, sin fondo (OBS lo hace transparente).
     style.format = CountdownFormat::HoursMinutesSeconds;
     style.background = false;
@@ -1456,7 +1445,6 @@ mod tests {
     #[test]
     fn parses_helpers() {
         assert_eq!(obs_color(&serde_json::json!(4278190335u32)), Some((0xFF0000, 1.0)));
-        assert_eq!(hex_color("fff"), Some(0xFFFFFF));
         assert_eq!(percent_decode("Bebas%20Neue+x"), "Bebas Neue x");
         assert_eq!(parse_size("AVCaptureSessionPreset1280x720"), Some((1280.0, 720.0)));
         let format = decode_base64("Mzg0MHgyMTYwIDI5Ljk3MC0yOS45NzAgMiA4NzU3MDQ0Mzg=").unwrap();
