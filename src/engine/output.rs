@@ -39,26 +39,46 @@ pub struct DestStatus {
     pub kbps: AtomicU32,
 }
 
+/// Cabeceras de códec que esperan hueco en la cola. Cada una puede emitirse
+/// una sola vez, así que se reintentan antes que cualquier otro paquete.
+#[derive(Default)]
+pub(super) struct PendingHeaders(VecDeque<MediaPacket>);
+
+impl PendingHeaders {
+    /// Envía las pendientes en orden. Al primer error para y lo devuelve: esa
+    /// cabecera y las siguientes esperan al próximo intento.
+    pub(super) fn flush<E>(&mut self, mut send: impl FnMut(&MediaPacket) -> Result<(), E>) -> Result<(), E> {
+        while let Some(header) = self.0.front() {
+            send(header)?;
+            self.0.pop_front();
+        }
+        Ok(())
+    }
+
+    /// Guarda `header` en lugar de la pendiente de su tipo y pista: sólo vale la última.
+    pub(super) fn replace(&mut self, header: &MediaPacket) {
+        self.0.retain(|h| h.kind != header.kind || h.track != header.track);
+        self.0.push_back(header.clone());
+    }
+}
+
 struct Delivery {
     state: DestState,
     /// Pistas que esperan un keyframe tras llenarse la cola.
     recovery: BTreeMap<u8, Option<Instant>>,
-    pending_headers: VecDeque<MediaPacket>,
+    pending_headers: PendingHeaders,
     overflows: u64,
 }
 
 impl Delivery {
     fn new(state: DestState) -> Self {
-        Self { state, recovery: BTreeMap::new(), pending_headers: VecDeque::new(), overflows: 0 }
+        Self { state, recovery: BTreeMap::new(), pending_headers: PendingHeaders::default(), overflows: 0 }
     }
 
     fn enqueue(&mut self, tx: &Sender<Msg>, pkt: &MediaPacket) -> Result<(), TrySendError<Msg>> {
-        // Una cabecera de códec puede emitirse una sola vez. Se reintenta antes
-        // de admitir el siguiente paquete, aunque sólo quede un hueco en la cola.
-        while let Some(header) = self.pending_headers.front() {
-            tx.try_send(Msg::Packet(header.clone()))?;
-            self.pending_headers.pop_front();
-        }
+        // Se reintentan antes de admitir el siguiente paquete, aunque sólo
+        // quede un hueco en la cola.
+        self.pending_headers.flush(|header| tx.try_send(Msg::Packet(header.clone())))?;
         tx.try_send(Msg::Packet(pkt.clone()))
     }
 
@@ -402,8 +422,7 @@ impl Broadcaster {
                 Err(TrySendError::Full(_)) => {
                     delivery.overflows += 1;
                     if pkt.header {
-                        delivery.pending_headers.retain(|h| h.kind != pkt.kind || h.track != pkt.track);
-                        delivery.pending_headers.push_back(pkt.clone());
+                        delivery.pending_headers.replace(pkt);
                     }
                     if is_video_frame && pkt.track == 0 {
                         out.status.dropped_frames.fetch_add(1, Ordering::Relaxed);
@@ -428,7 +447,7 @@ impl Broadcaster {
             // siguiente paquete que entre irá detrás de la orden de resincronización.
             while out.rx.try_recv().is_ok() {}
             delivery.recovery.clear();
-            delivery.pending_headers = headers.video.iter().chain(&headers.audio).cloned().collect();
+            delivery.pending_headers = PendingHeaders(headers.video.iter().chain(&headers.audio).cloned().collect());
             requested |= out.tx.try_send(Msg::Resync(cutoff_ms)).is_ok();
         }
         drop(headers);

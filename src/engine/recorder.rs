@@ -2,7 +2,7 @@
 //! o reutilizando el flujo codificado del directo.
 
 use super::flv::{AAC_LC_48K_STEREO_ASC, MediaPacket, PacketKind, StreamInfo};
-use super::output::{Headers, OutputWorkers};
+use super::output::{Headers, OutputWorkers, PendingHeaders};
 use crate::i18n::tr;
 use anyhow::{Context, Result};
 use crossbeam_channel::{Sender, bounded};
@@ -20,7 +20,7 @@ const RECORD_VIDEO_HEADROOM: usize = 32;
 
 #[derive(Default)]
 struct RecorderDelivery {
-    pending_headers: std::collections::VecDeque<MediaPacket>,
+    pending_headers: PendingHeaders,
     /// Se perdió vídeo con la cola llena (disco atascado): los frames que
     /// dependen de él se descartan hasta el siguiente keyframe.
     awaiting_keyframe: bool,
@@ -29,11 +29,7 @@ struct RecorderDelivery {
 
 impl RecorderDelivery {
     fn flush_headers(&mut self, tx: &Sender<MediaPacket>) -> std::result::Result<(), crossbeam_channel::TrySendError<MediaPacket>> {
-        while let Some(header) = self.pending_headers.front() {
-            tx.try_send(header.clone())?;
-            self.pending_headers.pop_front();
-        }
-        Ok(())
+        self.pending_headers.flush(|header| tx.try_send(header.clone()))
     }
 }
 
@@ -132,8 +128,7 @@ impl Recorder {
         let mut delivery = self.delivery.lock();
         if pkt.header {
             if delivery.flush_headers(&self.tx).is_err() || self.tx.try_send(pkt.clone()).is_err() {
-                delivery.pending_headers.retain(|h| h.kind != pkt.kind || h.track != pkt.track);
-                delivery.pending_headers.push_back(pkt.clone());
+                delivery.pending_headers.replace(pkt);
             }
             return;
         }
