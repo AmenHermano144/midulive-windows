@@ -726,66 +726,43 @@ impl Twitch {
 
     pub fn load_channel(&mut self, cx: &mut Context<Self>) {
         let (Some(client), Some(user)) = (self.client.clone(), self.user.clone()) else { return };
-        self.channel_busy = true;
-        self.channel_error = None;
-        cx.notify();
-        let session = self.session;
-        cx.spawn(async move |this, cx| {
-            let result = blocking(move || client.channel(&user.id)).await;
-            this.update(cx, |this, cx| {
-                if this.session != session {
-                    return;
-                }
-                this.channel_busy = false;
-                match result {
-                    Ok(info) => {
-                        this.channel = Some(info);
-                        this.channel_revision += 1;
-                        this.sync_tokens(cx);
-                    }
-                    Err(e) => {
-                        this.channel_error = Some(format!("{e:#}"));
-                        this.api_error(e, cx);
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        self.channel_request(cx, blocking(move || client.channel(&user.id)), false);
     }
 
     pub fn save_channel(&mut self, info: api::ChannelInfo, cx: &mut Context<Self>) {
         let (Some(client), Some(user)) = (self.client.clone(), self.user.clone()) else { return };
+        self.channel_request(cx, blocking(move || client.update_channel(&user.id, &info).map(|()| info)), true);
+    }
+
+    /// Lee o guarda la información del canal. `call` devuelve la que queda en
+    /// Twitch; al guardar (`saved`) se avisa de que ya está actualizada.
+    fn channel_request(
+        &mut self,
+        cx: &mut Context<Self>,
+        call: impl Future<Output = anyhow::Result<api::ChannelInfo>> + 'static,
+        saved: bool,
+    ) {
         self.channel_busy = true;
         self.channel_error = None;
         cx.notify();
-        let session = self.session;
-        cx.spawn(async move |this, cx| {
-            let sent = info.clone();
-            let result = blocking(move || client.update_channel(&user.id, &sent)).await;
-            this.update(cx, |this, cx| {
-                if this.session != session {
-                    return;
-                }
-                this.channel_busy = false;
-                match result {
-                    Ok(()) => {
-                        this.channel = Some(info);
-                        this.channel_revision += 1;
-                        this.sync_tokens(cx);
+        self.in_session(cx, call, move |this, result, cx| {
+            this.channel_busy = false;
+            match result {
+                Ok(info) => {
+                    this.channel = Some(info);
+                    this.channel_revision += 1;
+                    this.sync_tokens(cx);
+                    if saved {
                         this.toast(Notification::success(tr("Información del stream actualizada", "Stream info updated")).title("Twitch"), cx);
                     }
-                    Err(e) => {
-                        this.channel_error = Some(format!("{e:#}"));
-                        this.api_error(e, cx);
-                    }
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(e) => {
+                    this.channel_error = Some(format!("{e:#}"));
+                    this.api_error(e, cx);
+                }
+            }
+            cx.notify();
+        });
     }
 
     pub fn search_categories(
