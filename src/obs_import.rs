@@ -1106,10 +1106,9 @@ pub fn import(obs: &Path, base: &Config, machine: &dyn Machine) -> Result<Import
 
 /// `midulive --import-obs [--obs-dir <carpeta>] [--dry-run]`
 pub fn cli(args: &[String]) -> i32 {
-    let value_of = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
-    let dir = value_of("--obs-dir").map(PathBuf::from).unwrap_or_else(default_dir);
-    let dry_run = args.iter().any(|a| a == "--dry-run");
-    if !dry_run && !args.iter().any(|a| a == "--force") && app_running() {
+    let dir = crate::arg_value(args, "--obs-dir").map(PathBuf::from).unwrap_or_else(default_dir);
+    let dry_run = crate::flag(args, "--dry-run");
+    if !dry_run && !crate::flag(args, "--force") && app_running() {
         eprintln!(
             "Midulive está abierto: ciérralo antes de importar (al salir guarda su configuración y \
              sobrescribiría la importada). Usa --force para importar igualmente."
