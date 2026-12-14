@@ -129,27 +129,7 @@ impl YouTube {
     fn begin_session(&mut self, client: Arc<api::Client>, channel: api::Channel, fresh: bool, cx: &mut Context<Self>) {
         self.session += 1;
         let session = self.session;
-        let (refresh_tx, refresh_rx) = async_channel::bounded::<(String, String)>(8);
-        client.set_on_refresh(move |access, refresh| {
-            let _ = refresh_tx.try_send((access, refresh));
-        });
-        cx.spawn(async move |this, cx| {
-            while let Ok((access, refresh)) = refresh_rx.recv().await {
-                let alive = this
-                    .update(cx, |this, cx| {
-                        if this.session != session {
-                            return false;
-                        }
-                        this.store_tokens(cx, access, refresh);
-                        true
-                    })
-                    .unwrap_or(false);
-                if !alive {
-                    break;
-                }
-            }
-        })
-        .detach();
+        client.set_on_refresh(accounts::store_refreshes(cx, move |this| this.session == session, Self::store_tokens));
         self.client = Some(client);
         self.channel = Some(channel);
         self.expired = false;
