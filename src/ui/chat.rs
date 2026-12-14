@@ -21,7 +21,7 @@ mod twitch_alerts;
 
 /// Mensajes que se conservan (los más antiguos se descartan).
 const MAX_LINES: usize = 500;
-pub(super) const EVENT_BATCH: usize = 64;
+const EVENT_BATCH: usize = 64;
 /// Mensajes de cada plataforma que reciben las fuentes «Chat»: más de los que caben.
 const FEED_LINES: usize = 50;
 
@@ -36,6 +36,42 @@ pub const ALERT_TIME: Duration = Duration::from_secs(120);
 /// su orden, también los borrados de moderación y los cambios de sesión.
 pub(super) fn events<T>() -> (async_channel::Sender<T>, async_channel::Receiver<T>) {
     async_channel::bounded(MAX_LINES)
+}
+
+/// Pasa al panel los eventos de `rx` en tandas de hasta `EVENT_BATCH` mientras
+/// `alive` diga que la sesión es la misma. Tras una tanda llena espera un
+/// fotograma: durante una raid la interfaz sigue pintando.
+pub(super) fn forward_events<T: 'static, E: 'static>(
+    rx: async_channel::Receiver<E>,
+    cx: &mut Context<T>,
+    alive: impl Fn(&T) -> bool + 'static,
+    on_batch: impl Fn(&mut T, std::vec::Drain<'_, E>, &mut Context<T>) + 'static,
+) {
+    cx.spawn(async move |this, cx| {
+        let mut batch = Vec::with_capacity(EVENT_BATCH);
+        while let Ok(first) = rx.recv().await {
+            batch.push(first);
+            batch.extend((1..EVENT_BATCH).map_while(|_| rx.try_recv().ok()));
+            let full = batch.len() == EVENT_BATCH;
+            let delivered = this
+                .update(cx, |this, cx| {
+                    if !alive(this) {
+                        return false;
+                    }
+                    on_batch(this, batch.drain(..), cx);
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !delivered {
+                break;
+            }
+            if full {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+            }
+        }
+    })
+    .detach();
 }
 
 pub type BadgeKey = (String, String);

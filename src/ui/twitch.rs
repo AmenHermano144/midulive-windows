@@ -472,31 +472,7 @@ impl Twitch {
         self.irc = Some(chat::connect(client, user.login, tx));
         self.chat_status = ChatStatus::Connecting;
         let session = self.session;
-        cx.spawn(async move |this, cx| {
-            let mut batch = Vec::with_capacity(combined::EVENT_BATCH);
-            while let Ok(first) = rx.recv().await {
-                batch.push(first);
-                batch.extend((1..combined::EVENT_BATCH).map_while(|_| rx.try_recv().ok()));
-                let full = batch.len() == combined::EVENT_BATCH;
-                let alive = this
-                    .update(cx, |this, cx| {
-                        if this.session != session {
-                            return false;
-                        }
-                        this.on_chat_batch(batch.drain(..), cx);
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !alive {
-                    break;
-                }
-                if full {
-                    cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                }
-            }
-        })
-        .detach();
+        combined::forward_events(rx, cx, move |this| this.session == session, |this, events, cx| this.on_chat_batch(events, cx));
     }
 
     #[cfg(test)]

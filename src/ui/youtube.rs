@@ -384,31 +384,7 @@ impl YouTube {
         let (tx, rx) = combined::events();
         self.poller = Some(yt_chat::connect(client, tx));
         let session = self.session;
-        cx.spawn(async move |this, cx| {
-            let mut batch = Vec::with_capacity(combined::EVENT_BATCH);
-            while let Ok(first) = rx.recv().await {
-                batch.push(first);
-                batch.extend((1..combined::EVENT_BATCH).map_while(|_| rx.try_recv().ok()));
-                let full = batch.len() == combined::EVENT_BATCH;
-                let alive = this
-                    .update(cx, |this, cx| {
-                        if this.session != session {
-                            return false;
-                        }
-                        this.on_event_batch(batch.drain(..), cx);
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !alive {
-                    break;
-                }
-                if full {
-                    cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                }
-            }
-        })
-        .detach();
+        combined::forward_events(rx, cx, move |this| this.session == session, |this, events, cx| this.on_event_batch(events, cx));
     }
 
     fn push(&self, line: Line, cx: &mut App) {
