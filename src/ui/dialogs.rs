@@ -907,8 +907,6 @@ impl SourceEditor {
     fn alert_rows(&self, style: &TwitchAlertStyle, cx: &Context<Self>) -> Vec<Div> {
         let Some(f) = &self.alerts else { return Vec::new() };
         let app: &App = cx;
-        let muted = app.theme().muted_foreground;
-        let unit = |label: &'static str| div().text_xs().text_color(muted).child(label);
         let main = self.main.upgrade();
         let twitch = main.as_ref().and_then(|m| m.read(app).config.primary_destination(Platform::Twitch).cloned());
         // Sin codificador propio, Twitch recibe la misma señal que los demás.
@@ -943,11 +941,12 @@ impl SourceEditor {
                 tr("Dónde", "Where"),
                 v_flex()
                     .gap_1()
-                    .child(div().text_xs().text_color(muted).child(
+                    .child(hint(
                         tr(
                             "Sólo en la emisión de Twitch. En el preview se ve con un marco morado; el resto de destinos y la grabación no la reciben. Va siempre por encima de las demás fuentes.",
                             "Only on the Twitch stream. The preview shows it with a purple frame; other destinations and the recording don't get it. It always stays above the other sources.",
                         ),
+                        app,
                     ))
                     .when_some(warning, |el, warning| el.child(div().text_xs().text_color(palette::warn()).child(warning))),
                 app,
@@ -963,7 +962,7 @@ impl SourceEditor {
             ),
             row(
                 tr("Letra", "Font"),
-                h_flex().gap_2().child(font).child(div().w(px(110.)).flex_none().child(Input::new(&f.size).suffix(unit("px")))),
+                h_flex().gap_2().child(font).child(div().w(px(110.)).flex_none().child(Input::new(&f.size).suffix(hint("px", app)))),
                 app,
             ),
             color_row(tr("Texto", "Text"), &f.rgb, app),
@@ -978,10 +977,10 @@ impl SourceEditor {
                     .label(tr("Lo que escribe al suscribirse", "What they write when subscribing")),
                 app,
             ),
-            row(tr("Duración", "Duration"), div().w(px(110.)).child(Input::new(&f.duration).suffix(unit("s"))), app),
+            row(tr("Duración", "Duration"), div().w(px(110.)).child(Input::new(&f.duration).suffix(hint("s", app))), app),
             row(
                 tr("Prueba", "Test"),
-                h_flex().gap_3().child(test).child(unit(tr("Se ve en el preview; no se emite.", "Shown in the preview; not streamed."))),
+                h_flex().gap_3().child(test).child(hint(tr("Se ve en el preview; no se emite.", "Shown in the preview; not streamed."), app)),
                 app,
             ),
         ]
@@ -1012,8 +1011,6 @@ impl SourceEditor {
     fn chat_rows(&self, feed: &ChatFeed, cx: &Context<Self>) -> Vec<Div> {
         let Some(f) = &self.chat else { return Vec::new() };
         let app: &App = cx;
-        let muted = app.theme().muted_foreground;
-        let unit = |label: &'static str| div().text_xs().text_color(muted).child(label);
         let connected = self.main.upgrade().is_some_and(|m| m.read(app).has_chat_accounts());
         let presets = ChatFeed::PRESETS.into_iter().enumerate().map(|(i, (name, preset))| {
             let button = Button::new(("chat-preset", i))
@@ -1046,13 +1043,13 @@ impl SourceEditor {
                                 this.update_chat(|feed| feed.platforms = platforms, cx);
                             })),
                     )
-                    .when(!connected, |el| el.child(unit(tr("Conecta Twitch o YouTube en Ajustes → Emisión.", "Connect Twitch or YouTube in Settings → Stream.")))),
+                    .when(!connected, |el| el.child(hint(tr("Conecta Twitch o YouTube en Ajustes → Emisión.", "Connect Twitch or YouTube in Settings → Stream."), app))),
                 app,
             ),
             row(tr("Estilo", "Style"), h_flex().debug_selector(|| "chat-presets".into()).gap_1().children(presets), app),
             row(
                 tr("Letra", "Font"),
-                h_flex().gap_2().child(font).child(div().w(px(110.)).flex_none().child(Input::new(&f.size).suffix(unit("px")))),
+                h_flex().gap_2().child(font).child(div().w(px(110.)).flex_none().child(Input::new(&f.size).suffix(hint("px", app)))),
                 app,
             ),
             color_row(tr("Texto", "Text"), &f.rgb, app),
@@ -1089,11 +1086,11 @@ impl SourceEditor {
                     .when(feed.background != ChatBackground::None, |el| {
                         el.child(color_input(&f.bg_rgb, app))
                             .child(percent_slider(&f.bg_opacity, feed.bg_opacity))
-                            .child(Input::new(&f.bg_radius).prefix(unit(tr("Radio", "Radius"))).suffix(unit("px")))
+                            .child(Input::new(&f.bg_radius).prefix(hint(tr("Radio", "Radius"), app)).suffix(hint("px", app)))
                     }),
                 app,
             ),
-            row(tr("Separación", "Spacing"), div().w(px(110.)).child(Input::new(&f.gap).suffix(unit("px"))), app),
+            row(tr("Separación", "Spacing"), div().w(px(110.)).child(Input::new(&f.gap).suffix(hint("px", app))), app),
             row(
                 tr("Detalles", "Details"),
                 h_flex()
@@ -1114,7 +1111,6 @@ impl SourceEditor {
     fn browser_rows(&self, browser: &BrowserSource, cx: &Context<Self>) -> Vec<Div> {
         let Some(fields) = &self.browser else { return Vec::new() };
         let app: &App = cx;
-        let muted = app.theme().muted_foreground;
         let id = self.source_id;
         let editor = cx.entity().downgrade();
         let current = browser.fps;
@@ -1162,11 +1158,12 @@ impl SourceEditor {
                         })
                         .label(tr("Reducir FPS si no hay cambios", "Reduce FPS when idle")),
                     )
-                    .child(div().text_xs().text_color(muted).child(
+                    .child(hint(
                         tr(
                             "Sólo se carga mientras la fuente se ve y sólo se captura si hay preview o emisión. Intro aplica los cambios.",
                             "Only loaded while the source is visible, and only captured when there is a preview or stream. Enter applies changes.",
                         ),
+                        app,
                     )),
                 app,
             ),
@@ -1177,7 +1174,6 @@ impl SourceEditor {
     fn effect_rows(&self, kind: &SourceKind, fx: &Effects, cx: &Context<Self>) -> Vec<Div> {
         let Some(fields) = &self.effects else { return Vec::new() };
         let app: &App = cx;
-        let muted = app.theme().muted_foreground;
         let editor = cx.entity().downgrade();
         let masks = Mask::ALL.map(|v| (v.label().into(), v)).to_vec();
         let shape = dropdown("fx-mask", masks, fx.mask, false, move |mask, _, cx| {
@@ -1228,11 +1224,12 @@ impl SourceEditor {
                                 .disabled(!fx.remove_background),
                             ),
                     )
-                    .child(div().text_xs().text_color(muted).child(
+                    .child(hint(
                         tr(
                             "Vision recorta a la persona en el Neural Engine. El recorte rápido gasta la mitad de CPU con bordes algo peores.",
                             "Vision cuts out the person on the Neural Engine. Fast cutout uses half the CPU, with slightly rougher edges.",
                         ),
+                        app,
                     )),
                 app,
             ));
@@ -1355,14 +1352,13 @@ impl SourceEditor {
         row(tr("Dispositivo de vídeo", "Video device"), v_flex().gap_1()
             .child(h_flex().debug_selector(|| "camera-picker".into()).child(picker))
             .when(self.cameras.is_some() && cameras.is_empty(), |el| {
-                el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(tr("No se detectan cámaras ni capturadoras.", "No cameras or capture cards detected.")))
+                el.child(hint(tr("No se detectan cámaras ni capturadoras.", "No cameras or capture cards detected."), cx))
             }), cx)
     }
 
     /// Selector de pantalla y cursor de una captura de pantalla.
     fn screen_row(&self, display_id: u32, uuid: Option<&str>, cursor: bool, cx: &Context<Self>) -> Div {
         let app: &App = cx;
-        let muted = app.theme().muted_foreground;
         let current = self.screens.as_ref().map(|screens| screens.iter().find(|s| s.is(display_id, uuid)));
         let current_id = current.flatten().map(|s| s.id);
         let (label, detail): (String, Option<String>) = match current {
@@ -1406,7 +1402,7 @@ impl SourceEditor {
             v_flex()
                 .gap_1()
                 .child(h_flex().gap_4().child(picker).child(cursor))
-                .when_some(detail, |el, detail| el.child(div().text_xs().text_color(muted).child(detail))),
+                .when_some(detail, |el, detail| el.child(hint(detail, app))),
             app,
         )
     }
@@ -1454,7 +1450,6 @@ impl SourceEditor {
             return Vec::new();
         };
         let app: &App = cx;
-        let muted = app.theme().muted_foreground;
         let editor = cx.entity().downgrade();
         let now = now_ms();
         let clock = c.clock_text(now);
@@ -1465,7 +1460,6 @@ impl SourceEditor {
             CountdownState::Paused { .. } => (trf!("En pausa · {clock}", "Paused · {clock}"), tr("Reanudar", "Resume"), AppIcon::Play),
         };
         let stopped = c.state == CountdownState::Stopped;
-        let unit = |label: &'static str| div().text_xs().text_color(muted).child(label);
         let presets = [1u64, 5, 10, 15, 30].map(|min| {
             Button::new(("countdown-preset", min as usize)).xsmall().ghost().label(format!("{min} min")).on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| this.set_duration(min * 60, window, cx)),
@@ -1480,13 +1474,13 @@ impl SourceEditor {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(Input::new(&f.duration[0]).suffix(unit("h")))
-                            .child(Input::new(&f.duration[1]).suffix(unit("min")))
-                            .child(Input::new(&f.duration[2]).suffix(unit("s"))),
+                            .child(Input::new(&f.duration[0]).suffix(hint("h", app)))
+                            .child(Input::new(&f.duration[1]).suffix(hint("min", app)))
+                            .child(Input::new(&f.duration[2]).suffix(hint("s", app))),
                     )
                     .child(h_flex().gap_1().children(presets))
                     .when(!stopped, |el| {
-                        el.child(div().text_xs().text_color(muted).child(tr("La nueva duración se aplica al reiniciar.", "The new duration applies on reset.")))
+                        el.child(hint(tr("La nueva duración se aplica al reiniciar.", "The new duration applies on reset."), app))
                     }),
                 app,
             ),
@@ -1565,7 +1559,7 @@ impl SourceEditor {
                         style.weight,
                         |c, v| c.style.weight = v,
                     ))
-                    .child(div().w(px(110.)).flex_none().child(Input::new(size).suffix(unit("px")))),
+                    .child(div().w(px(110.)).flex_none().child(Input::new(size).suffix(hint("px", app)))),
                 app,
             ),
             color_row("Color", color, app),
@@ -1579,11 +1573,14 @@ impl SourceEditor {
                             .child(flag("countdown-bg", style.background, cx, |this, on, window, cx| {
                                 this.update_countdown(move |c| c.style.background = on, window, cx)
                             }))
-                            .child(div().text_xs().text_color(muted).child(if style.background {
-                                tr("Caja redondeada detrás del texto", "Rounded box behind the text")
-                            } else {
-                                tr("Sin fondo", "No background")
-                            })),
+                            .child(hint(
+                                if style.background {
+                                    tr("Caja redondeada detrás del texto", "Rounded box behind the text")
+                                } else {
+                                    tr("Sin fondo", "No background")
+                                },
+                                app,
+                            )),
                     )
                     .when(style.background, |el| {
                         el.child(color_input(&f.bg_color, app))
@@ -1591,8 +1588,8 @@ impl SourceEditor {
                             .child(
                                 h_flex()
                                     .gap_2()
-                                    .child(Input::new(&f.bg_radius).prefix(unit(tr("Radio", "Radius"))).suffix(unit("px")))
-                                    .child(Input::new(&f.bg_padding).prefix(unit(tr("Margen", "Padding"))).suffix(unit("px"))),
+                                    .child(Input::new(&f.bg_radius).prefix(hint(tr("Radio", "Radius"), app)).suffix(hint("px", app)))
+                                    .child(Input::new(&f.bg_padding).prefix(hint(tr("Margen", "Padding"), app)).suffix(hint("px", app))),
                             )
                     }),
                 app,
@@ -1662,6 +1659,11 @@ fn color_input(state: &Entity<InputState>, cx: &App) -> Div {
         )
         .child(Input::new(state))
         .when(valid.is_none(), |el| el.child(div().text_xs().text_color(palette::warn()).child(tr("Usa #RRGGBB", "Use #RRGGBB"))))
+}
+
+/// Texto de ayuda o unidad, pequeño y atenuado.
+fn hint(text: impl IntoElement, cx: &App) -> Div {
+    div().text_xs().text_color(cx.theme().muted_foreground).child(text)
 }
 
 fn color_row(label: &'static str, state: &Entity<InputState>, cx: &App) -> Div {
@@ -1772,7 +1774,6 @@ impl Render for SourceEditor {
                 app,
             ))
             .when_some(self.crop.as_ref(), |el, [left, top, right, bottom]| {
-                let muted = app.theme().muted_foreground;
                 el.child(row(
                     tr("Recorte (px)", "Crop (px)"),
                     v_flex()
@@ -1785,16 +1786,14 @@ impl Render for SourceEditor {
                                 .child(Input::new(right).prefix(div().text_xs().child(tr("Der", "R"))))
                                 .child(Input::new(bottom).prefix(div().text_xs().child(tr("Abj", "B")))),
                         )
-                        .child(div().text_xs().text_color(muted).child(crop_hint))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(tr(
-                                    "En el preview: arrastra los tiradores laterales, o ⌥ + esquina.",
-                                    "In the preview: drag the side handles, or ⌥ + corner.",
-                                )),
-                        ),
+                        .child(hint(crop_hint, app))
+                        .child(hint(
+                            tr(
+                                "En el preview: arrastra los tiradores laterales, o ⌥ + esquina.",
+                                "In the preview: drag the side handles, or ⌥ + corner.",
+                            ),
+                            app,
+                        )),
                     app,
                 ))
             })
