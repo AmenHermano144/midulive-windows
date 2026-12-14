@@ -1086,6 +1086,21 @@ impl MainView {
         Some(result)
     }
 
+    /// Cambia la fuente guardada (`source_mut`). Sólo si `change` devuelve
+    /// `true` cuenta como cambio de la escena (deshacer, motor, guardar).
+    pub fn change_source(&mut self, id: u64, cx: &mut Context<Self>, change: impl FnOnce(&mut Source) -> bool) {
+        if self.source_mut(id).is_some_and(change) {
+            self.scene_changed(cx);
+        }
+    }
+
+    /// Como `change_source`, pero en el lienzo que se edita (`edit_source`).
+    pub fn change_source_view(&mut self, id: u64, cx: &mut Context<Self>, change: impl FnOnce(&mut Source) -> bool) {
+        if self.edit_source(id, change) == Some(true) {
+            self.scene_changed(cx);
+        }
+    }
+
     /// Vuelve a abrir la captura de una fuente (p. ej. recargar una página web).
     pub fn reload_source(&mut self, id: u64) {
         if let Some(source) = self.config.active_scene().sources.iter().find(|s| s.id == id) {
@@ -1132,23 +1147,20 @@ impl MainView {
 
     fn nudge(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         let Some(id) = self.selected else { return };
-        let moved = self.edit_source(id, |source| {
+        self.change_source_view(id, cx, |source| {
             if !source.locked {
                 source.x += dx;
                 source.y += dy;
             }
             !source.locked
         });
-        if moved == Some(true) {
-            self.scene_changed(cx);
-        }
     }
 
     /// Ajusta la fuente al lienzo respetando su proporción nativa.
     pub fn fit_to_canvas(&mut self, id: u64, cx: &mut Context<Self>) {
         let (cw, ch) = (self.canvas().0 as f32, self.canvas().1 as f32);
         let native = self.engine.native_size(id);
-        let fitted = self.edit_source(id, |source| {
+        self.change_source_view(id, cx, |source| {
             // Con recorte se ajusta la parte visible, no la imagen completa.
             let (nw, nh) = native.map(|n| source.crop.visible(n)).unwrap_or((source.w.max(1.), source.h.max(1.)));
             let scale = (cw / nw).min(ch / nh);
@@ -1156,21 +1168,17 @@ impl MainView {
             source.h = (nh * scale).round();
             source.x = ((cw - source.w) / 2.).round();
             source.y = ((ch - source.h) / 2.).round();
+            true
         });
-        if fitted.is_some() {
-            self.scene_changed(cx);
-        }
     }
 
     pub fn center_source(&mut self, id: u64, cx: &mut Context<Self>) {
         let (cw, ch) = (self.canvas().0 as f32, self.canvas().1 as f32);
-        let centered = self.edit_source(id, |source| {
+        self.change_source_view(id, cx, |source| {
             source.x = ((cw - source.w) / 2.).round();
             source.y = ((ch - source.h) / 2.).round();
+            true
         });
-        if centered.is_some() {
-            self.scene_changed(cx);
-        }
     }
 
     // ----- cuenta atrás -----
@@ -1238,31 +1246,25 @@ impl MainView {
 
     /// Devuelve la caja de la cuenta atrás a su tamaño real (1:1), sin moverle el centro.
     pub fn countdown_actual_size(&mut self, id: u64, cx: &mut Context<Self>) {
-        let resized = self.edit_source(id, |source| {
+        self.change_source_view(id, cx, |source| {
             let SourceKind::Countdown(countdown) = &source.kind else { return false };
             let Some((w, h)) = compositor::countdown_size(countdown) else { return false };
             let (cx_, cy_) = (source.x + source.w / 2., source.y + source.h / 2.);
             source.set_rect(((cx_ - w / 2.).round(), (cy_ - h / 2.).round(), w, h));
             true
         });
-        if resized == Some(true) {
-            self.scene_changed(cx);
-        }
     }
 
     /// Recorta una fuente manteniendo en su sitio lo que ya se veía.
     pub fn set_crop(&mut self, id: u64, crop: Crop, cx: &mut Context<Self>) {
         let native = self.engine.native_size(id);
-        let changed = self.edit_source(id, |source| {
+        self.change_source_view(id, cx, |source| {
             let changed = source.kind.supports_crop() && source.crop != crop;
             if changed {
                 source.set_crop(crop, native);
             }
             changed
         });
-        if changed == Some(true) {
-            self.scene_changed(cx);
-        }
     }
 
     // ----- interacción con el preview (coordenadas de lienzo) -----
@@ -3375,10 +3377,10 @@ impl Dock {
                         .icon(if source.locked { AppIcon::Lock.icon() } else { AppIcon::Unlock.icon() })
                         .tooltip(if source.locked { tr("Desbloquear", "Unlock") } else { tr("Bloquear posición", "Lock position") })
                         .on_click(on(main, move |m, _: &ClickEvent, _, cx| {
-                            if let Some(s) = m.source_mut(id) {
+                            m.change_source(id, cx, |s| {
                                 s.locked = !s.locked;
-                                m.scene_changed(cx);
-                            }
+                                true
+                            })
                         })),
                 )
                 .child(
@@ -3388,9 +3390,10 @@ impl Dock {
                         .icon(if visible { IconName::Eye } else { IconName::EyeOff })
                         .tooltip(if visible { tr("Ocultar", "Hide") } else { tr("Mostrar", "Show") })
                         .on_click(on(main, move |m, _: &ClickEvent, _, cx| {
-                            if m.edit_source(id, |s| s.visible = !s.visible).is_some() {
-                                m.scene_changed(cx);
-                            }
+                            m.change_source_view(id, cx, |s| {
+                                s.visible = !s.visible;
+                                true
+                            })
                         })),
                 )
                 .context_menu({

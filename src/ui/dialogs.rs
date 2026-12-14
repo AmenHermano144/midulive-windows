@@ -4,7 +4,7 @@ use super::main_view::{Devices, MainView};
 use super::{AppIcon, dropdown, palette, parse_hex_color};
 use crate::config::{
     BROWSER_FPS, BrowserSource, COUNTDOWN_MAX_SECS, ChatBackground, ChatFeed, ChatPlatforms, ChatPreset, Countdown,
-    CountdownFont, CountdownFormat, CountdownState, CountdownWeight, Crop, Effects, Mask, Platform, SourceKind,
+    CountdownFont, CountdownFormat, CountdownState, CountdownWeight, Crop, Effects, Mask, Platform, Source, SourceKind,
     TwitchAlertStyle, now_ms,
 };
 use crate::engine::devices::{self, DeviceInfo, DisplayInfo};
@@ -856,78 +856,59 @@ impl SourceEditor {
         let size = |state: &Entity<InputState>, cx: &App| read(state, cx).parse::<u32>().ok().filter(|v| (16..=4096).contains(v));
         let (url, width, height, css) =
             (read(&fields.url, cx), size(&fields.size[0], cx), size(&fields.size[1], cx), read(&fields.css, cx));
+        self.change(cx, |source| {
+            let SourceKind::Browser(b) = &mut source.kind else { return false };
+            let before = b.clone();
+            b.url = url;
+            b.width = width.unwrap_or(b.width);
+            b.height = height.unwrap_or(b.height);
+            b.css = css;
+            *b != before
+        });
+    }
+
+    /// Cambia la fuente guardada y repinta el editor. Sólo cuenta como cambio
+    /// de la escena si `change` devuelve `true`.
+    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Source) -> bool) {
         let id = self.source_id;
-        self.main
-            .update(cx, |m, cx| {
-                let Some(SourceKind::Browser(b)) = m.source_mut(id).map(|s| &mut s.kind) else { return };
-                let before = b.clone();
-                b.url = url;
-                b.width = width.unwrap_or(b.width);
-                b.height = height.unwrap_or(b.height);
-                b.css = css;
-                if *b != before {
-                    m.scene_changed(cx);
-                }
-            })
-            .ok();
+        self.main.update(cx, |m, cx| m.change_source(id, cx, change)).ok();
         cx.notify();
     }
 
     fn set_browser_fps(&mut self, fps: u32, cx: &mut Context<Self>) {
-        let id = self.source_id;
-        self.main
-            .update(cx, |m, cx| {
-                if let Some(SourceKind::Browser(b)) = m.source_mut(id).map(|s| &mut s.kind)
-                    && b.fps != fps
-                {
-                    b.fps = fps;
-                    m.scene_changed(cx);
-                }
-            })
-            .ok();
-        cx.notify();
+        self.change(cx, |source| match &mut source.kind {
+            SourceKind::Browser(b) if b.fps != fps => {
+                b.fps = fps;
+                true
+            }
+            _ => false,
+        });
     }
 
     /// Interruptores y menús de los efectos (los campos van por `apply`).
     fn update_effects(&mut self, edit: impl FnOnce(&mut Effects), cx: &mut Context<Self>) {
-        let id = self.source_id;
-        self.main
-            .update(cx, |m, cx| {
-                if let Some(source) = m.source_mut(id) {
-                    edit(&mut source.effects);
-                    m.scene_changed(cx);
-                }
-            })
-            .ok();
-        cx.notify();
+        self.change(cx, |source| {
+            edit(&mut source.effects);
+            true
+        });
     }
 
     /// Cambios de la fuente «Chat» que no pasan por un campo de texto.
     fn update_chat(&mut self, edit: impl FnOnce(&mut ChatFeed), cx: &mut Context<Self>) {
-        let id = self.source_id;
-        self.main
-            .update(cx, |m, cx| {
-                if let Some(SourceKind::ChatFeed(feed)) = m.source_mut(id).map(|s| &mut s.kind) {
-                    edit(feed);
-                    m.scene_changed(cx);
-                }
-            })
-            .ok();
-        cx.notify();
+        self.change(cx, |source| {
+            let SourceKind::ChatFeed(feed) = &mut source.kind else { return false };
+            edit(feed);
+            true
+        });
     }
 
     /// Cambios de la fuente «Alertas de Twitch» que no pasan por un campo de texto.
     fn update_alerts(&mut self, edit: impl FnOnce(&mut TwitchAlertStyle), cx: &mut Context<Self>) {
-        let id = self.source_id;
-        self.main
-            .update(cx, |m, cx| {
-                if let Some(SourceKind::TwitchAlerts(style)) = m.source_mut(id).map(|s| &mut s.kind) {
-                    edit(style);
-                    m.scene_changed(cx);
-                }
-            })
-            .ok();
-        cx.notify();
+        self.change(cx, |source| {
+            let SourceKind::TwitchAlerts(style) = &mut source.kind else { return false };
+            edit(style);
+            true
+        });
     }
 
     fn alert_rows(&self, style: &TwitchAlertStyle, cx: &Context<Self>) -> Vec<Div> {
@@ -1205,14 +1186,13 @@ impl SourceEditor {
                     .child(Switch::new("browser-adaptive").small()
                         .label(tr("Reducir FPS si no hay cambios", "Reduce FPS when idle"))
                         .checked(browser.adaptive_fps)
-                        .on_change(cx.listener(move |this, on: &bool, _, cx| {
-                            this.main.update(cx, |m, cx| {
-                                if let Some(SourceKind::Browser(b)) = m.source_mut(id).map(|s| &mut s.kind) {
-                                    b.adaptive_fps = *on;
-                                    m.scene_changed(cx);
-                                }
-                            }).ok();
-                            cx.notify();
+                        .on_change(cx.listener(|this, on: &bool, _, cx| {
+                            let on = *on;
+                            this.change(cx, |source| {
+                                let SourceKind::Browser(b) = &mut source.kind else { return false };
+                                b.adaptive_fps = on;
+                                true
+                            });
                         })))
                     .child(div().text_xs().text_color(muted).child(
                         tr(
@@ -1306,16 +1286,11 @@ impl SourceEditor {
 
     /// Cambia el bucle o el silencio de un vídeo (no reinicia la reproducción).
     fn update_video(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut bool, &mut bool)) {
-        let id = self.source_id;
-        self.main
-            .update(cx, |m, cx| {
-                if let Some(SourceKind::Video { looping, muted, .. }) = m.source_mut(id).map(|s| &mut s.kind) {
-                    edit(looping, muted);
-                    m.scene_changed(cx);
-                }
-            })
-            .ok();
-        cx.notify();
+        self.change(cx, |source| {
+            let SourceKind::Video { looping, muted, .. } = &mut source.kind else { return false };
+            edit(looping, muted);
+            true
+        });
     }
 
     /// Cambia la pantalla capturada. Si la fuente se llamaba como la pantalla
@@ -1352,16 +1327,11 @@ impl SourceEditor {
     }
 
     fn set_cursor(&mut self, on: bool, cx: &mut Context<Self>) {
-        let id = self.source_id;
-        self.main
-            .update(cx, |m, cx| {
-                if let Some(SourceKind::Display { show_cursor, .. }) = m.source_mut(id).map(|s| &mut s.kind) {
-                    *show_cursor = on;
-                    m.scene_changed(cx);
-                }
-            })
-            .ok();
-        cx.notify();
+        self.change(cx, |source| {
+            let SourceKind::Display { show_cursor, .. } = &mut source.kind else { return false };
+            *show_cursor = on;
+            true
+        });
     }
 
     fn load_cameras(cx: &mut Context<Self>) -> Task<()> {
@@ -1376,15 +1346,13 @@ impl SourceEditor {
     }
 
     fn set_camera(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.main.update(cx, |m, cx| {
-            if let Some(SourceKind::Camera { device_id }) = m.source_mut(self.source_id).map(|s| &mut s.kind)
-                && device_id != id
-            {
+        self.change(cx, |source| match &mut source.kind {
+            SourceKind::Camera { device_id } if device_id != id => {
                 id.clone_into(device_id);
-                m.scene_changed(cx);
+                true
             }
-        }).ok();
-        cx.notify();
+            _ => false,
+        });
     }
 
     fn camera_row(&self, device_id: &str, cx: &Context<Self>) -> Div {
