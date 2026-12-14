@@ -1,11 +1,43 @@
-# Fuentes e imágenes no cambian de nombre al cambiar: caché de un día.
-# HTML, CSS y JS se revalidan en cada visita para que un despliegue se vea al momento.
+# Fuentes (30 días), imágenes (7 días) y CSS/JS (1 h + stale-while-revalidate).
+# HTML se revalida en cada visita y emite Link headers para Cloudflare 103 Early Hints.
+/
+  Link: </fonts/GeistPixel-Square.woff2>; rel=preload; as=font; crossorigin
+  Link: </fonts/Geist-Variable.woff2>; rel=preload; as=font; crossorigin
+  Link: </styles.css>; rel=preload; as=style
+
+/es/
+  Link: </fonts/GeistPixel-Square.woff2>; rel=preload; as=font; crossorigin
+  Link: </fonts/Geist-Variable.woff2>; rel=preload; as=font; crossorigin
+  Link: </styles.css>; rel=preload; as=style
+
+/styles.css
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/main.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/signal.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
 /fonts/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
 
 /img/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/favicon.ico
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/site.webmanifest
+  Content-Type: application/manifest+json; charset=utf-8
+  Cache-Control: public, max-age=86400
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=86400
 
 /*
   X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()

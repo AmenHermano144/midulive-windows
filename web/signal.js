@@ -342,6 +342,5 @@
 
   new ResizeObserver(relayout).observe(copy);
   addEventListener("resize", relayout);
-  document.addEventListener("langchange", relayout);
   document.fonts?.ready.then(relayout);
 })();

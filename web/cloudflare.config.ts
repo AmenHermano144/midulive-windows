@@ -9,7 +9,7 @@ export default {
 		compatibilityDate: "2026-12-01",
 		assets: {
 			htmlHandling: "auto-trailing-slash",
-			notFoundHandling: "none",
+			notFoundHandling: "404-page",
 		},
 		domains: ["midu.live", "www.midu.live"],
 	},

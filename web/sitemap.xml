@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://midu.live/</loc>
+    <lastmod>2026-12-11</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://midu.live/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://midu.live/es/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://midu.live/"/>
+    <image:image>
+      <image:loc>https://midu.live/img/screenshot-2400.png</image:loc>
+      <image:title>Midulive — Native macOS multistreaming app</image:title>
+      <image:caption>Midulive with a horizontal 16:9 canvas and a vertical 9:16 canvas streaming to YouTube, Twitch, Kick and TikTok</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://midu.live/es/</loc>
+    <lastmod>2026-12-11</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://midu.live/"/>
+    <xhtml:link rel="alternate" hreflang="es" href="https://midu.live/es/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://midu.live/"/>
+    <image:image>
+      <image:loc>https://midu.live/img/screenshot-2400.png</image:loc>
+      <image:title>Midulive — Multistream nativo para macOS</image:title>
+      <image:caption>Midulive con un lienzo horizontal 16:9 y otro vertical 9:16 emitiendo en directo a YouTube, Twitch, Kick y TikTok</image:caption>
+    </image:image>
+  </url>
+</urlset>

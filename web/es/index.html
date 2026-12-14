@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Midulive — Multistream nativo para macOS y alternativa a OBS</title>
+  <meta name="description" content="App gratuita y de código abierto para macOS escrita en Rust para emitir a la vez en YouTube, Twitch, Kick, TikTok, Instagram, X y Facebook. Más ligera que OBS.">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="author" content="Miguel Ángel Durán (midudev)">
+  <meta name="application-name" content="Midulive">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#000000">
+
+  <link rel="canonical" href="https://midu.live/es/">
+  <link rel="alternate" hreflang="en" href="https://midu.live/">
+  <link rel="alternate" hreflang="es" href="https://midu.live/es/">
+  <link rel="alternate" hreflang="x-default" href="https://midu.live/">
+
+  <meta property="og:site_name" content="Midulive">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:url" content="https://midu.live/es/">
+  <meta property="og:title" content="Midulive — Emite en todas partes a la vez">
+  <meta property="og:description" content="App gratuita y nativa para macOS escrita en Rust. Emite a la vez en YouTube, Twitch, Kick, TikTok, Instagram, X y Facebook con una sola codificación GPU. Más ligera que OBS.">
+  <meta property="og:image" content="https://midu.live/img/og-es.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Midulive en macOS con un lienzo horizontal y otro vertical emitiendo en directo a YouTube, Twitch, Kick y TikTok">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@midudev">
+  <meta name="twitter:creator" content="@midudev">
+  <meta name="twitter:title" content="Midulive — Multistream nativo para macOS y alternativa a OBS">
+  <meta name="twitter:description" content="Emite a la vez en YouTube, Twitch, Kick, TikTok, Instagram, X y Facebook. Una sola codificación GPU, escrita en Rust, gratis y de código abierto.">
+  <meta name="twitter:image" content="https://midu.live/img/og-es.png">
+  <meta name="twitter:image:alt" content="Midulive en macOS con lienzo horizontal y vertical emitiendo en multistream">
+
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="48x48" href="/img/favicon-48.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+
+  <link rel="preload" href="/fonts/GeistPixel-Square.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high">
+  <link rel="preload" href="/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high">
+  <link rel="stylesheet" href="/styles.css">
+
+  <script>document.documentElement.classList.add("js");</script>
+  <script src="/main.js" defer></script>
+  <script src="/signal.js" defer></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://midu.live/#website",
+        "url": "https://midu.live/",
+        "name": "Midulive",
+        "description": "App gratuita y de código abierto de multistreaming nativo para macOS escrita en Rust.",
+        "inLanguage": ["en", "es"],
+        "publisher": { "@id": "https://midu.live/#author" }
+      },
+      {
+        "@type": "WebPage",
+        "@id": "https://midu.live/es/#webpage",
+        "url": "https://midu.live/es/",
+        "name": "Midulive — Multistream nativo para macOS y alternativa a OBS",
+        "description": "App gratuita y de código abierto para macOS escrita en Rust para emitir a la vez en YouTube, Twitch, Kick, TikTok, Instagram, X y Facebook. Más ligera que OBS.",
+        "inLanguage": "es",
+        "isPartOf": { "@id": "https://midu.live/#website" },
+        "about": { "@id": "https://midu.live/#software" },
+        "primaryImageOfPage": {
+          "@type": "ImageObject",
+          "url": "https://midu.live/img/og-es.png",
+          "width": 1200,
+          "height": 630
+        }
+      },
+      {
+        "@type": "Person",
+        "@id": "https://midu.live/#author",
+        "name": "Miguel Ángel Durán",
+        "alternateName": "midudev",
+        "url": "https://midu.dev",
+        "sameAs": [
+          "https://midu.dev",
+          "https://github.com/midudev",
+          "https://x.com/midudev"
+        ]
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://midu.live/#software",
+        "name": "Midulive",
+        "url": "https://midu.live/es/",
+        "description": "App nativa de streaming y multistream para macOS escrita en Rust con Metal y VideoToolbox. Emite a la vez en YouTube, Twitch, Kick, TikTok, Instagram, X, Facebook y servidores RTMP con lienzo horizontal 16:9 y vertical 9:16.",
+        "applicationCategory": "MultimediaApplication",
+        "applicationSubCategory": "Software de emisión en directo",
+        "operatingSystem": "macOS 14 o superior (Apple Silicon)",
+        "processorRequirements": "Apple Silicon (M1, M2, M3, M4)",
+        "softwareVersion": "0.4.0",
+        "inLanguage": ["en", "es"],
+        "isAccessibleForFree": true,
+        "license": "https://github.com/midudev/midulive/blob/main/LICENSE",
+        "downloadUrl": "https://github.com/midudev/midulive/releases/latest",
+        "installUrl": "https://github.com/midudev/midulive/releases/latest",
+        "releaseNotes": "https://github.com/midudev/midulive/releases",
+        "softwareHelp": "https://github.com/midudev/midulive/blob/main/docs/GUIDE.md",
+        "sameAs": "https://github.com/midudev/midulive",
+        "image": "https://midu.live/img/icon-512.png",
+        "screenshot": {
+          "@type": "ImageObject",
+          "url": "https://midu.live/img/screenshot-2400.png",
+          "width": 2400,
+          "height": 1629,
+          "caption": "Midulive con un lienzo horizontal y otro vertical emitiendo a YouTube, Twitch, Kick y TikTok"
+        },
+        "featureList": [
+          "Multistream a YouTube, Twitch, Kick, TikTok, Instagram, X, Facebook y servidores RTMP desde una sola codificación por hardware",
+          "Lienzo horizontal 16:9 y vertical 9:16 a la vez para TikTok, Instagram Live y YouTube Shorts",
+          "Integración nativa con Twitch y YouTube, chat unificado, título y categoría desde la app y Twitch Enhanced Broadcasting",
+          "Chat en pantalla con mensajes destacados en un clic",
+          "Eliminación de fondo de cámara sin croma usando el Apple Neural Engine",
+          "Grabación MP4 a prueba de cortes sin codificar dos veces",
+          "Importación de perfiles, escenas y fuentes desde OBS Studio"
+        ],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "EUR",
+          "availability": "https://schema.org/InStock"
+        },
+        "author": { "@id": "https://midu.live/#author" },
+        "creator": { "@id": "https://midu.live/#author" }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://midu.live/es/#faq-schema",
+        "inLanguage": "es",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "¿Es Midulive una alternativa gratuita a OBS Studio para macOS?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sí. Midulive es totalmente gratis y de código abierto bajo licencia GPL-3.0. Está pensada de forma nativa para macOS con Apple Silicon e incluye multistream, emisión vertical, chat unificado y eliminación de fondo sin plugins de pago ni servidores intermedios."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Cómo funciona el multistream sin multiplicar el uso de CPU?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Midulive codifica el vídeo una sola vez en el Media Engine de tu Mac mediante VideoToolbox y reparte esos mismos paquetes a YouTube, Twitch, Kick, X, Facebook o cualquier servidor RTMP. Si un destino se cae, se reconecta solo mientras el resto sigue en directo."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Puedo emitir en horizontal (16:9) y vertical (9:16) a la vez?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sí. Puedes activar un segundo lienzo vertical 9:16 (o 4:5) con su propia disposición, recorte y visibilidad de fuentes para TikTok, Instagram Live y YouTube Shorts, mientras emites en 16:9 a YouTube, Twitch o Kick simultáneamente."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Puedo importar mis escenas y ajustes desde OBS Studio?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sí. Ejecuta midulive --import-obs en la Terminal para migrar tu perfil activo de OBS Studio, escenas, fuentes, ajustes de codificación, micrófono y salidas de Aitum Multistream. Usa --dry-run antes para previsualizar lo que se importará."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Qué Mac y versión de macOS necesita Midulive?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Midulive requiere macOS 14 (Sonoma) o superior en un Mac con Apple Silicon (chips M1, M2, M3 o M4). Puedes instalarla con Homebrew (brew install --cask midudev/tap/midulive) o descargar la app firmada y notarizada desde GitHub Releases."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Por qué Midulive consume menos CPU, memoria y GPU que OBS?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Midulive está escrita en Rust nativo sin Electron, Chromium ni FFmpeg. La captura, composición en Metal, vista previa y codificación por hardware en VideoToolbox comparten los mismos buffers de GPU, y los fotogramas estáticos no se redibujan: en nuestra prueba 1080p30 usa un 27 % menos de CPU, un 58 % menos de RAM y un 39 % menos de GPU que OBS Studio 33."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#top">Saltar al contenido</a>
+
+  <header class="top" data-top>
+    <div class="top-in">
+      <a class="brand" href="#top">
+        <img src="/img/icon-64.png" width="32" height="32" alt="" decoding="async">
+        <span>Midulive</span>
+      </a>
+      <nav class="top-nav" aria-label="Navegación principal">
+        <a href="#features">Funciones</a>
+        <a href="#performance">Rendimiento</a>
+        <a href="#faq">Preguntas</a>
+        <a href="https://github.com/midudev/midulive">GitHub</a>
+      </nav>
+      <div class="top-actions">
+        <div class="lang-switch" role="group" aria-label="Idioma">
+          <a href="/" hreflang="en" lang="en">EN</a>
+          <a href="/es/" hreflang="es" lang="es" aria-current="page">ES</a>
+        </div>
+        <a class="top-download" data-download href="https://github.com/midudev/midulive/releases/latest">Descargar</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero" data-signal>
+      <canvas aria-hidden="true"></canvas>
+      <ul class="receivers" aria-label="Destinos de emisión">
+        <li class="rx" data-receiver data-x="0.46" data-y="-3">
+          <span class="rx-tile"><img src="/img/platforms/youtube.svg" width="26" height="26" alt="" decoding="async"></span>
+          <span class="rx-name">YouTube</span><span class="rx-state">En directo</span>
+        </li>
+        <li class="rx" data-receiver data-x="0.84" data-y="2">
+          <span class="rx-tile"><img src="/img/platforms/kick.svg" width="26" height="26" alt="" decoding="async"></span>
+          <span class="rx-name">Kick</span><span class="rx-state">En directo</span>
+        </li>
+        <li class="rx" data-receiver data-x="-0.62" data-y="-2">
+          <span class="rx-tile"><img src="/img/platforms/twitch.svg" width="26" height="26" alt="" decoding="async"></span>
+          <span class="rx-name">Twitch</span><span class="rx-state">En directo</span>
+        </li>
+        <li class="rx" data-receiver data-x="-0.9" data-y="3">
+          <span class="rx-tile"><img src="/img/platforms/tiktok.svg" width="26" height="26" alt="" decoding="async"></span>
+          <span class="rx-name">TikTok</span><span class="rx-state">En directo</span>
+        </li>
+        <li class="rx" data-receiver data-x="-0.36" data-y="2">
+          <span class="rx-tile"><img src="/img/platforms/instagram.svg" width="26" height="26" alt="" decoding="async"></span>
+          <span class="rx-name">Instagram</span><span class="rx-state">En directo</span>
+        </li>
+      </ul>
+
+      <div class="hero-copy">
+        <h1>Emite en todas partes a la vez.</h1>
+        <p class="lead">Una alternativa nativa a OBS para macOS, escrita en Rust, para emitir en YouTube, Twitch, Kick, TikTok, Instagram, X y Facebook al mismo tiempo. Una sola codificación por hardware, ligera para tu Mac.</p>
+        <div class="cta">
+          <a class="download" data-download href="https://github.com/midudev/midulive/releases/latest">
+            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M7 1h2v8h2l-3 3-3-3h2zM2 13h12v2H2z" fill="currentColor"/></svg>
+            <span>Descargar para macOS</span>
+          </a>
+          <a class="source" href="https://github.com/midudev/midulive">Ver el código</a>
+        </div>
+        <div class="brew">
+          <code><span class="prompt" aria-hidden="true">$ </span>brew install --cask midudev/tap/midulive</code>
+          <button class="copy" type="button" data-copy="brew install --cask midudev/tap/midulive" aria-label="Copiar el comando de Homebrew">
+            <svg class="i-copy" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true"><path d="M5 1h10v10h-4V9h2V3H7v2H5zM1 5h10v10H1zM3 7v6h6V7z" fill="currentColor" fill-rule="evenodd"/></svg>
+            <svg class="i-done" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true"><path d="M13 3h2v2h-2zM11 5h2v2h-2zM9 7h2v2H9zM7 9h2v2H7zM5 11h2v2H5zM3 9h2v2H3zM1 7h2v2H1z" fill="currentColor"/></svg>
+          </button>
+          <span class="sr" role="status" data-copy-status></span>
+        </div>
+        <ul class="facts">
+          <li>Versión <span data-version>0.4.0</span></li>
+          <li>macOS 14 o superior con Apple Silicon</li>
+          <li>Gratis y de código abierto (GPL-3.0)</li>
+        </ul>
+      </div>
+    </section>
+
+    <figure class="shot" data-reveal>
+      <picture>
+        <source type="image/avif"
+                srcset="/img/screenshot-800.avif 800w, /img/screenshot-1120.avif 1120w, /img/screenshot-1600.avif 1600w, /img/screenshot-2400.avif 2400w"
+                sizes="(min-width: 1200px) 1120px, 100vw">
+        <source type="image/webp"
+                srcset="/img/screenshot-800.webp 800w, /img/screenshot-1120.webp 1120w, /img/screenshot-1600.webp 1600w, /img/screenshot-2400.webp 2400w"
+                sizes="(min-width: 1200px) 1120px, 100vw">
+        <img src="/img/screenshot-1600.png"
+             srcset="/img/screenshot-1600.png 1600w, /img/screenshot-2400.png 2400w"
+             sizes="(min-width: 1200px) 1120px, 100vw"
+             width="2400" height="1629" loading="lazy" decoding="async"
+             alt="Interfaz de Midulive en macOS con un lienzo horizontal 16:9 y otro vertical 9:16 emitiendo en directo a YouTube, Twitch, Kick y TikTok">
+      </picture>
+    </figure>
+
+    <section class="features" id="features" aria-labelledby="features-title">
+      <h2 id="features-title" data-reveal>Qué hace</h2>
+      <ul class="grid" data-reveal-children>
+        <li>
+          <svg class="px" viewBox="0 0 11 7" width="55" height="35" shape-rendering="crispEdges" aria-hidden="true"><rect x="1" y="0" width="1" height="1" fill="var(--accent)"/><rect x="9" y="0" width="1" height="1" fill="var(--accent)"/><rect x="0" y="1" width="1" height="1" fill="var(--accent)"/><rect x="3" y="1" width="1" height="1" fill="var(--accent)"/><rect x="7" y="1" width="1" height="1" fill="var(--accent)"/><rect x="10" y="1" width="1" height="1" fill="var(--accent)"/><rect x="0" y="2" width="1" height="1" fill="var(--accent)"/><rect x="2" y="2" width="1" height="1" fill="var(--accent)"/><rect x="8" y="2" width="1" height="1" fill="var(--accent)"/><rect x="10" y="2" width="1" height="1" fill="var(--accent)"/><rect x="0" y="3" width="1" height="1" fill="var(--accent)"/><rect x="2" y="3" width="1" height="1" fill="var(--accent)"/><rect x="5" y="3" width="1" height="1" fill="var(--onair)"/><rect x="8" y="3" width="1" height="1" fill="var(--accent)"/><rect x="10" y="3" width="1" height="1" fill="var(--accent)"/><rect x="0" y="4" width="1" height="1" fill="var(--accent)"/><rect x="2" y="4" width="1" height="1" fill="var(--accent)"/><rect x="8" y="4" width="1" height="1" fill="var(--accent)"/><rect x="10" y="4" width="1" height="1" fill="var(--accent)"/><rect x="0" y="5" width="1" height="1" fill="var(--accent)"/><rect x="3" y="5" width="1" height="1" fill="var(--accent)"/><rect x="7" y="5" width="1" height="1" fill="var(--accent)"/><rect x="10" y="5" width="1" height="1" fill="var(--accent)"/><rect x="1" y="6" width="1" height="1" fill="var(--accent)"/><rect x="9" y="6" width="1" height="1" fill="var(--accent)"/></svg>
+          <h3>Multistream</h3>
+          <p>Todas las plataformas y servidores RTMP reciben la misma codificación por hardware. Si un destino se cae, se reconecta solo y el resto sigue.</p>
+        </li>
+        <li>
+          <svg class="px" viewBox="0 0 13 8" width="65" height="40" shape-rendering="crispEdges" aria-hidden="true"><rect x="9" y="0" width="1" height="1" fill="var(--accent)"/><rect x="10" y="0" width="1" height="1" fill="var(--accent)"/><rect x="11" y="0" width="1" height="1" fill="var(--accent)"/><rect x="12" y="0" width="1" height="1" fill="var(--accent)"/><rect x="9" y="1" width="1" height="1" fill="var(--accent)"/><rect x="12" y="1" width="1" height="1" fill="var(--accent)"/><rect x="0" y="2" width="1" height="1" fill="var(--accent)"/><rect x="1" y="2" width="1" height="1" fill="var(--accent)"/><rect x="2" y="2" width="1" height="1" fill="var(--accent)"/><rect x="3" y="2" width="1" height="1" fill="var(--accent)"/><rect x="4" y="2" width="1" height="1" fill="var(--accent)"/><rect x="5" y="2" width="1" height="1" fill="var(--accent)"/><rect x="6" y="2" width="1" height="1" fill="var(--accent)"/><rect x="9" y="2" width="1" height="1" fill="var(--accent)"/><rect x="12" y="2" width="1" height="1" fill="var(--accent)"/><rect x="0" y="3" width="1" height="1" fill="var(--accent)"/><rect x="6" y="3" width="1" height="1" fill="var(--accent)"/><rect x="9" y="3" width="1" height="1" fill="var(--accent)"/><rect x="12" y="3" width="1" height="1" fill="var(--accent)"/><rect x="0" y="4" width="1" height="1" fill="var(--accent)"/><rect x="6" y="4" width="1" height="1" fill="var(--accent)"/><rect x="9" y="4" width="1" height="1" fill="var(--accent)"/><rect x="12" y="4" width="1" height="1" fill="var(--accent)"/><rect x="0" y="5" width="1" height="1" fill="var(--accent)"/><rect x="1" y="5" width="1" height="1" fill="var(--accent)"/><rect x="2" y="5" width="1" height="1" fill="var(--accent)"/><rect x="3" y="5" width="1" height="1" fill="var(--accent)"/><rect x="4" y="5" width="1" height="1" fill="var(--accent)"/><rect x="5" y="5" width="1" height="1" fill="var(--accent)"/><rect x="6" y="5" width="1" height="1" fill="var(--accent)"/><rect x="9" y="5" width="1" height="1" fill="var(--accent)"/><rect x="12" y="5" width="1" height="1" fill="var(--accent)"/><rect x="9" y="6" width="1" height="1" fill="var(--accent)"/><rect x="12" y="6" width="1" height="1" fill="var(--accent)"/><rect x="9" y="7" width="1" height="1" fill="var(--accent)"/><rect x="10" y="7" width="1" height="1" fill="var(--accent)"/><rect x="11" y="7" width="1" height="1" fill="var(--accent)"/><rect x="12" y="7" width="1" height="1" fill="var(--accent)"/></svg>
+          <h3>Horizontal y vertical</h3>
+          <p>Un segundo lienzo vertical 9:16 con su propia disposición para TikTok, Instagram Live y YouTube Shorts, emitiendo a la vez.</p>
+        </li>
+        <li>
+          <svg class="px" viewBox="0 0 13 5" width="65" height="25" shape-rendering="crispEdges" aria-hidden="true"><rect x="1" y="0" width="1" height="1" fill="var(--accent)"/><rect x="2" y="0" width="1" height="1" fill="var(--accent)"/><rect x="3" y="0" width="1" height="1" fill="var(--accent)"/><rect x="0" y="1" width="1" height="1" fill="var(--accent)"/><rect x="4" y="1" width="1" height="1" fill="var(--accent)"/><rect x="0" y="2" width="1" height="1" fill="var(--accent)"/><rect x="2" y="2" width="1" height="1" fill="var(--onair)"/><rect x="4" y="2" width="1" height="1" fill="var(--accent)"/><rect x="5" y="2" width="1" height="1" fill="var(--accent)"/><rect x="6" y="2" width="1" height="1" fill="var(--accent)"/><rect x="7" y="2" width="1" height="1" fill="var(--accent)"/><rect x="8" y="2" width="1" height="1" fill="var(--accent)"/><rect x="9" y="2" width="1" height="1" fill="var(--accent)"/><rect x="10" y="2" width="1" height="1" fill="var(--accent)"/><rect x="11" y="2" width="1" height="1" fill="var(--accent)"/><rect x="12" y="2" width="1" height="1" fill="var(--accent)"/><rect x="0" y="3" width="1" height="1" fill="var(--accent)"/><rect x="4" y="3" width="1" height="1" fill="var(--accent)"/><rect x="9" y="3" width="1" height="1" fill="var(--accent)"/><rect x="11" y="3" width="1" height="1" fill="var(--accent)"/><rect x="1" y="4" width="1" height="1" fill="var(--accent)"/><rect x="2" y="4" width="1" height="1" fill="var(--accent)"/><rect x="3" y="4" width="1" height="1" fill="var(--accent)"/><rect x="9" y="4" width="1" height="1" fill="var(--accent)"/><rect x="11" y="4" width="1" height="1" fill="var(--accent)"/></svg>
+          <h3>Twitch y YouTube integrados</h3>
+          <p>Inicia sesión y la clave de emisión se configura sola. Los dos chats en un panel, título y categoría desde la app, y Twitch Enhanced Broadcasting.</p>
+        </li>
+        <li>
+          <svg class="px" viewBox="0 0 11 9" width="55" height="45" shape-rendering="crispEdges" aria-hidden="true"><rect x="0" y="0" width="1" height="1" fill="var(--accent)"/><rect x="1" y="0" width="1" height="1" fill="var(--accent)"/><rect x="2" y="0" width="1" height="1" fill="var(--accent)"/><rect x="3" y="0" width="1" height="1" fill="var(--accent)"/><rect x="4" y="0" width="1" height="1" fill="var(--accent)"/><rect x="5" y="0" width="1" height="1" fill="var(--accent)"/><rect x="6" y="0" width="1" height="1" fill="var(--accent)"/><rect x="7" y="0" width="1" height="1" fill="var(--accent)"/><rect x="8" y="0" width="1" height="1" fill="var(--accent)"/><rect x="9" y="0" width="1" height="1" fill="var(--accent)"/><rect x="10" y="0" width="1" height="1" fill="var(--accent)"/><rect x="0" y="1" width="1" height="1" fill="var(--accent)"/><rect x="10" y="1" width="1" height="1" fill="var(--accent)"/><rect x="0" y="2" width="1" height="1" fill="var(--accent)"/><rect x="2" y="2" width="1" height="1" fill="var(--accent)"/><rect x="3" y="2" width="1" height="1" fill="var(--accent)"/><rect x="4" y="2" width="1" height="1" fill="var(--accent)"/><rect x="5" y="2" width="1" height="1" fill="var(--accent)"/><rect x="6" y="2" width="1" height="1" fill="var(--accent)"/><rect x="7" y="2" width="1" height="1" fill="var(--accent)"/><rect x="8" y="2" width="1" height="1" fill="var(--accent)"/><rect x="10" y="2" width="1" height="1" fill="var(--accent)"/><rect x="0" y="3" width="1" height="1" fill="var(--accent)"/><rect x="10" y="3" width="1" height="1" fill="var(--accent)"/><rect x="0" y="4" width="1" height="1" fill="var(--accent)"/><rect x="2" y="4" width="1" height="1" fill="var(--accent)"/><rect x="3" y="4" width="1" height="1" fill="var(--accent)"/><rect x="4" y="4" width="1" height="1" fill="var(--accent)"/><rect x="5" y="4" width="1" height="1" fill="var(--accent)"/><rect x="10" y="4" width="1" height="1" fill="var(--accent)"/><rect x="0" y="5" width="1" height="1" fill="var(--accent)"/><rect x="10" y="5" width="1" height="1" fill="var(--accent)"/><rect x="0" y="6" width="1" height="1" fill="var(--accent)"/><rect x="1" y="6" width="1" height="1" fill="var(--accent)"/><rect x="2" y="6" width="1" height="1" fill="var(--accent)"/><rect x="3" y="6" width="1" height="1" fill="var(--accent)"/><rect x="4" y="6" width="1" height="1" fill="var(--accent)"/><rect x="5" y="6" width="1" height="1" fill="var(--accent)"/><rect x="6" y="6" width="1" height="1" fill="var(--accent)"/><rect x="7" y="6" width="1" height="1" fill="var(--accent)"/><rect x="8" y="6" width="1" height="1" fill="var(--accent)"/><rect x="9" y="6" width="1" height="1" fill="var(--accent)"/><rect x="10" y="6" width="1" height="1" fill="var(--accent)"/><rect x="1" y="7" width="1" height="1" fill="var(--accent)"/><rect x="2" y="7" width="1" height="1" fill="var(--accent)"/><rect x="1" y="8" width="1" height="1" fill="var(--accent)"/></svg>
+          <h3>El chat en pantalla</h3>
+          <p>Muestra los últimos mensajes de Twitch y YouTube en el directo, o haz clic en uno para destacarlo con la foto de su autor y emojis.</p>
+        </li>
+        <li>
+          <svg class="px" viewBox="0 0 11 8" width="55" height="40" shape-rendering="crispEdges" aria-hidden="true"><rect x="0" y="0" width="1" height="1" fill="var(--off)"/><rect x="2" y="0" width="1" height="1" fill="var(--off)"/><rect x="4" y="0" width="1" height="1" fill="var(--accent)"/><rect x="5" y="0" width="1" height="1" fill="var(--accent)"/><rect x="6" y="0" width="1" height="1" fill="var(--accent)"/><rect x="8" y="0" width="1" height="1" fill="var(--off)"/><rect x="10" y="0" width="1" height="1" fill="var(--off)"/><rect x="1" y="1" width="1" height="1" fill="var(--off)"/><rect x="3" y="1" width="1" height="1" fill="var(--accent)"/><rect x="4" y="1" width="1" height="1" fill="var(--accent)"/><rect x="5" y="1" width="1" height="1" fill="var(--accent)"/><rect x="6" y="1" width="1" height="1" fill="var(--accent)"/><rect x="7" y="1" width="1" height="1" fill="var(--accent)"/><rect x="9" y="1" width="1" height="1" fill="var(--off)"/><rect x="0" y="2" width="1" height="1" fill="var(--off)"/><rect x="2" y="2" width="1" height="1" fill="var(--off)"/><rect x="3" y="2" width="1" height="1" fill="var(--accent)"/><rect x="4" y="2" width="1" height="1" fill="var(--accent)"/><rect x="5" y="2" width="1" height="1" fill="var(--accent)"/><rect x="6" y="2" width="1" height="1" fill="var(--accent)"/><rect x="7" y="2" width="1" height="1" fill="var(--accent)"/><rect x="8" y="2" width="1" height="1" fill="var(--off)"/><rect x="10" y="2" width="1" height="1" fill="var(--off)"/><rect x="1" y="3" width="1" height="1" fill="var(--off)"/><rect x="3" y="3" width="1" height="1" fill="var(--off)"/><rect x="4" y="3" width="1" height="1" fill="var(--accent)"/><rect x="5" y="3" width="1" height="1" fill="var(--accent)"/><rect x="6" y="3" width="1" height="1" fill="var(--accent)"/><rect x="7" y="3" width="1" height="1" fill="var(--off)"/><rect x="9" y="3" width="1" height="1" fill="var(--off)"/><rect x="0" y="4" width="1" height="1" fill="var(--off)"/><rect x="2" y="4" width="1" height="1" fill="var(--off)"/><rect x="4" y="4" width="1" height="1" fill="var(--off)"/><rect x="6" y="4" width="1" height="1" fill="var(--off)"/><rect x="8" y="4" width="1" height="1" fill="var(--off)"/><rect x="10" y="4" width="1" height="1" fill="var(--off)"/><rect x="1" y="5" width="1" height="1" fill="var(--off)"/><rect x="2" y="5" width="1" height="1" fill="var(--accent)"/><rect x="3" y="5" width="1" height="1" fill="var(--accent)"/><rect x="4" y="5" width="1" height="1" fill="var(--accent)"/><rect x="5" y="5" width="1" height="1" fill="var(--accent)"/><rect x="6" y="5" width="1" height="1" fill="var(--accent)"/><rect x="7" y="5" width="1" height="1" fill="var(--accent)"/><rect x="8" y="5" width="1" height="1" fill="var(--accent)"/><rect x="9" y="5" width="1" height="1" fill="var(--off)"/><rect x="0" y="6" width="1" height="1" fill="var(--off)"/><rect x="1" y="6" width="1" height="1" fill="var(--accent)"/><rect x="2" y="6" width="1" height="1" fill="var(--accent)"/><rect x="3" y="6" width="1" height="1" fill="var(--accent)"/><rect x="4" y="6" width="1" height="1" fill="var(--accent)"/><rect x="5" y="6" width="1" height="1" fill="var(--accent)"/><rect x="6" y="6" width="1" height="1" fill="var(--accent)"/><rect x="7" y="6" width="1" height="1" fill="var(--accent)"/><rect x="8" y="6" width="1" height="1" fill="var(--accent)"/><rect x="9" y="6" width="1" height="1" fill="var(--accent)"/><rect x="10" y="6" width="1" height="1" fill="var(--off)"/><rect x="1" y="7" width="1" height="1" fill="var(--accent)"/><rect x="2" y="7" width="1" height="1" fill="var(--accent)"/><rect x="3" y="7" width="1" height="1" fill="var(--accent)"/><rect x="4" y="7" width="1" height="1" fill="var(--accent)"/><rect x="5" y="7" width="1" height="1" fill="var(--accent)"/><rect x="6" y="7" width="1" height="1" fill="var(--accent)"/><rect x="7" y="7" width="1" height="1" fill="var(--accent)"/><rect x="8" y="7" width="1" height="1" fill="var(--accent)"/><rect x="9" y="7" width="1" height="1" fill="var(--accent)"/></svg>
+          <h3>Sin croma</h3>
+          <p>Quita el fondo de tu cámara en tiempo real en el Apple Neural Engine, sin plugins adicionales.</p>
+        </li>
+        <li>
+          <svg class="px" viewBox="0 0 9 10" width="45" height="50" shape-rendering="crispEdges" aria-hidden="true"><rect x="0" y="0" width="1" height="1" fill="var(--accent)"/><rect x="1" y="0" width="1" height="1" fill="var(--accent)"/><rect x="2" y="0" width="1" height="1" fill="var(--accent)"/><rect x="3" y="0" width="1" height="1" fill="var(--accent)"/><rect x="4" y="0" width="1" height="1" fill="var(--accent)"/><rect x="5" y="0" width="1" height="1" fill="var(--accent)"/><rect x="0" y="1" width="1" height="1" fill="var(--accent)"/><rect x="5" y="1" width="1" height="1" fill="var(--accent)"/><rect x="6" y="1" width="1" height="1" fill="var(--accent)"/><rect x="0" y="2" width="1" height="1" fill="var(--accent)"/><rect x="6" y="2" width="1" height="1" fill="var(--accent)"/><rect x="7" y="2" width="1" height="1" fill="var(--accent)"/><rect x="0" y="3" width="1" height="1" fill="var(--accent)"/><rect x="7" y="3" width="1" height="1" fill="var(--accent)"/><rect x="0" y="4" width="1" height="1" fill="var(--accent)"/><rect x="3" y="4" width="1" height="1" fill="var(--onair)"/><rect x="4" y="4" width="1" height="1" fill="var(--onair)"/><rect x="7" y="4" width="1" height="1" fill="var(--accent)"/><rect x="0" y="5" width="1" height="1" fill="var(--accent)"/><rect x="2" y="5" width="1" height="1" fill="var(--onair)"/><rect x="3" y="5" width="1" height="1" fill="var(--onair)"/><rect x="4" y="5" width="1" height="1" fill="var(--onair)"/><rect x="5" y="5" width="1" height="1" fill="var(--onair)"/><rect x="7" y="5" width="1" height="1" fill="var(--accent)"/><rect x="0" y="6" width="1" height="1" fill="var(--accent)"/><rect x="2" y="6" width="1" height="1" fill="var(--onair)"/><rect x="3" y="6" width="1" height="1" fill="var(--onair)"/><rect x="4" y="6" width="1" height="1" fill="var(--onair)"/><rect x="5" y="6" width="1" height="1" fill="var(--onair)"/><rect x="7" y="6" width="1" height="1" fill="var(--accent)"/><rect x="0" y="7" width="1" height="1" fill="var(--accent)"/><rect x="3" y="7" width="1" height="1" fill="var(--onair)"/><rect x="4" y="7" width="1" height="1" fill="var(--onair)"/><rect x="7" y="7" width="1" height="1" fill="var(--accent)"/><rect x="0" y="8" width="1" height="1" fill="var(--accent)"/><rect x="7" y="8" width="1" height="1" fill="var(--accent)"/><rect x="0" y="9" width="1" height="1" fill="var(--accent)"/><rect x="1" y="9" width="1" height="1" fill="var(--accent)"/><rect x="2" y="9" width="1" height="1" fill="var(--accent)"/><rect x="3" y="9" width="1" height="1" fill="var(--accent)"/><rect x="4" y="9" width="1" height="1" fill="var(--accent)"/><rect x="5" y="9" width="1" height="1" fill="var(--accent)"/><rect x="6" y="9" width="1" height="1" fill="var(--accent)"/><rect x="7" y="9" width="1" height="1" fill="var(--accent)"/></svg>
+          <h3>Grabaciones a prueba de cortes</h3>
+          <p>MP4 directamente de la emisión, sin codificar dos veces. El archivo se sigue abriendo aunque el Mac se apague.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="perf" id="performance" aria-labelledby="perf-title">
+      <div class="perf-copy" data-reveal>
+        <h2 id="perf-title">Ligera por diseño</h2>
+        <p>La misma escena emitiendo en 1080p30: pantalla 4K, cámara 4K, micro y un overlay web. La composición en Metal y VideoToolbox comparten buffers de GPU —sin Electron, Chromium ni FFmpeg— y si la imagen no cambia, no se vuelve a dibujar.</p>
+        <p class="legend" aria-hidden="true">
+          <span class="key key-ml">Midulive</span>
+          <span class="key key-obs">OBS Studio 33</span>
+        </p>
+      </div>
+      <div class="metrics" data-reveal>
+        <div class="metric">
+          <span class="metric-name">CPU</span>
+          <div class="bars">
+            <div class="b ml" style="--v: 27.3; --max: 37.3"><span><span class="sr">Midulive: </span>27%</span></div>
+            <div class="b obs" style="--v: 37.3; --max: 37.3"><span><span class="sr">OBS Studio 33: </span>37%</span></div>
+          </div>
+        </div>
+        <div class="metric">
+          <span class="metric-name">Memoria</span>
+          <div class="bars">
+            <div class="b ml" style="--v: 659; --max: 1579"><span><span class="sr">Midulive: </span>659 MB</span></div>
+            <div class="b obs" style="--v: 1579; --max: 1579"><span><span class="sr">OBS Studio 33: </span>1,579 MB</span></div>
+          </div>
+        </div>
+        <div class="metric">
+          <span class="metric-name">Tiempo de GPU</span>
+          <div class="bars">
+            <div class="b ml" style="--v: 73; --max: 120"><span><span class="sr">Midulive: </span>73 ms/s</span></div>
+            <div class="b obs" style="--v: 120; --max: 120"><span><span class="sr">OBS Studio 33: </span>120 ms/s</span></div>
+          </div>
+        </div>
+        <div class="metric">
+          <span class="metric-name">Hilos</span>
+          <div class="bars">
+            <div class="b ml" style="--v: 46; --max: 131"><span><span class="sr">Midulive: </span>46</span></div>
+            <div class="b obs" style="--v: 131; --max: 131"><span><span class="sr">OBS Studio 33: </span>131</span></div>
+          </div>
+        </div>
+        <p class="method">Medido en un Apple M4 Max, H.264 a 6000 kbps hacia un servidor RTMP local, media de 60 segundos.</p>
+      </div>
+    </section>
+
+    <section class="faq" id="faq" aria-labelledby="faq-title">
+      <div class="faq-head" data-reveal>
+        <h2 id="faq-title">Preguntas frecuentes</h2>
+      </div>
+      <div class="faq-list" data-reveal>
+        <details class="faq-item">
+          <summary><h3>¿Es Midulive una alternativa gratuita a OBS Studio para macOS?</h3></summary>
+          <p>Sí. Midulive es totalmente gratis y de código abierto bajo licencia GPL-3.0. Está pensada de forma nativa para macOS con Apple Silicon e incluye multistream, emisión vertical, chat unificado y eliminación de fondo sin plugins de pago ni servidores intermedios.</p>
+        </details>
+        <details class="faq-item">
+          <summary><h3>¿Cómo funciona el multistream sin multiplicar el uso de CPU?</h3></summary>
+          <p>Midulive codifica el vídeo una sola vez en el Media Engine de tu Mac mediante VideoToolbox y reparte esos mismos paquetes a YouTube, Twitch, Kick, X, Facebook o cualquier servidor RTMP. Si un destino se cae, se reconecta solo mientras el resto sigue en directo.</p>
+        </details>
+        <details class="faq-item">
+          <summary><h3>¿Puedo emitir en horizontal (16:9) y vertical (9:16) a la vez?</h3></summary>
+          <p>Sí. Puedes activar un segundo lienzo vertical 9:16 (o 4:5) con su propia disposición, recorte y visibilidad de fuentes para TikTok, Instagram Live y YouTube Shorts, mientras emites en 16:9 a YouTube, Twitch o Kick simultáneamente.</p>
+        </details>
+        <details class="faq-item">
+          <summary><h3>¿Puedo importar mis escenas y ajustes desde OBS Studio?</h3></summary>
+          <p>Sí. Ejecuta <code>midulive --import-obs</code> en la Terminal para migrar tu perfil activo de OBS Studio, escenas, fuentes, ajustes de codificación, micrófono y salidas de Aitum Multistream. Usa <code>--dry-run</code> antes para previsualizar lo que se importará.</p>
+        </details>
+        <details class="faq-item">
+          <summary><h3>¿Qué Mac y versión de macOS necesita Midulive?</h3></summary>
+          <p>Midulive requiere macOS 14 (Sonoma) o superior en un Mac con Apple Silicon (chips M1, M2, M3 o M4). Puedes instalarla con Homebrew (<code>brew install --cask midudev/tap/midulive</code>) o descargar la app firmada y notarizada desde GitHub Releases.</p>
+        </details>
+        <details class="faq-item">
+          <summary><h3>¿Por qué Midulive consume menos CPU, memoria y GPU que OBS?</h3></summary>
+          <p>Midulive está escrita en Rust nativo sin Electron, Chromium ni FFmpeg. La captura, composición en Metal, vista previa y codificación por hardware en VideoToolbox comparten los mismos buffers de GPU, y los fotogramas estáticos no se redibujan: en nuestra prueba 1080p30 usa un 27 % menos de CPU, un 58 % menos de RAM y un 39 % menos de GPU que OBS Studio 33.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <a class="by" href="https://midu.dev" rel="me">
+      <svg viewBox="0 0 228 198" width="72" height="63" aria-hidden="true"><path fill="#199afc" d="M73.2 126.4c-15 15-15 39.3 0 54.3L19 126.4C4 111.5 4 87.2 19 72.2L73.2 18c15-15 39.2-15 54.2 0s15 39.2 0 54.2z"/><path fill="#1d5682" d="m73.2 126.4 27.1-27.1 27.1 27.1c15 15 15 39.3 0 54.3-15 14.9-39.2 14.9-54.2 0-15-15-15-39.3 0-54.3"/><path fill="#199afc" d="M185.5 84.3c8.3-8.2 8.3-21.7 0-29.9l30 29.9c8.2 8.3 8.2 21.7 0 30l-30 30c-8.3 8.3-21.7 8.3-30 0s-8.3-21.7 0-30z"/><path fill="#1d5682" d="m185.5 84.3-15 15-15-15c-8.3-8.2-8.3-21.7 0-29.9 8.3-8.3 21.7-8.3 30 0 8.3 8.2 8.3 21.7 0 29.9"/></svg>
+      <span class="by-text">
+        <span class="by-label">un proyecto de</span>
+        <span class="by-name">midudev</span>
+      </span>
+    </a>
+
+    <nav class="foot-col" aria-labelledby="foot-app">
+      <p class="foot-title" id="foot-app">Midulive</p>
+      <ul>
+        <li><a data-download href="https://github.com/midudev/midulive/releases/latest">Descargar</a></li>
+        <li><a href="https://github.com/midudev/midulive/blob/main/docs/GUIDE.md">Guía de uso</a></li>
+        <li><a href="https://github.com/midudev/midulive/releases">Versiones</a></li>
+        <li><a href="https://github.com/midudev/midulive">Código fuente</a></li>
+      </ul>
+    </nav>
+
+    <nav class="foot-col" aria-labelledby="foot-legal">
+      <p class="foot-title" id="foot-legal">Legal</p>
+      <ul>
+        <li><a href="https://github.com/midudev/midulive/blob/main/LICENSE">Licencia</a></li>
+        <li><a href="https://github.com/midudev/midulive/blob/main/NOTICE.md">Términos adicionales</a></li>
+        <li><a href="https://github.com/midudev/midulive/blob/main/TRADEMARKS.md">Marcas</a></li>
+        <li><a href="https://github.com/midudev/midulive/blob/main/THIRD_PARTY_LICENSES.md">Licencias de terceros</a></li>
+      </ul>
+    </nav>
+
+    <div class="foot-base">
+      <p>© 2026 Miguel Ángel Durán. Software libre bajo la GPL-3.0.</p>
+      <p>Gracias a OBS Studio por abrir el camino. Los logos de las plataformas son marcas de sus propietarios.</p>
+    </div>
+  </footer>
+</body>
+</html>
