@@ -93,14 +93,22 @@ impl CompressionSession {
                 NonNull::from(&mut session),
             )
         };
-        let Some(session) = NonNull::new(session).filter(|_| status == 0) else {
-            // SAFETY: la sesión no se creó: nadie más referencia `output`.
-            drop(unsafe { Box::from_raw(output.as_ptr()) });
-            return Err(status);
-        };
-        // SAFETY: Create devuelve la sesión con +1.
-        let session = unsafe { CFRetained::from_raw(session) };
-        Ok(Self { session, output, invalidated: Arc::new(AtomicBool::new(false)) })
+        // SAFETY: Create devuelve la sesión con +1 (o nula), también si falla.
+        let session = NonNull::new(session).map(|session| unsafe { CFRetained::from_raw(session) });
+        match session {
+            Some(session) if status == 0 => Ok(Self { session, output, invalidated: Arc::new(AtomicBool::new(false)) }),
+            session => {
+                // Una sesión que falló también se suelta, antes que el `output`
+                // al que podría llamar.
+                if let Some(session) = session {
+                    // SAFETY: sesión válida; tras invalidarla no hay callbacks.
+                    unsafe { session.invalidate() };
+                }
+                // SAFETY: no hay sesión que referencie `output`.
+                drop(unsafe { Box::from_raw(output.as_ptr()) });
+                Err(status)
+            }
+        }
     }
 
     /// Cambia una propiedad (`kVTCompressionPropertyKey_*`). Devuelve el estado.
