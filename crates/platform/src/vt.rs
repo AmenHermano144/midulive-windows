@@ -40,21 +40,6 @@ thread_local! {
     static IN_CALLBACK: Cell<u32> = const { Cell::new(0) };
 }
 
-struct CallbackGuard;
-
-impl CallbackGuard {
-    fn enter() -> Self {
-        IN_CALLBACK.with(|n| n.set(n.get() + 1));
-        Self
-    }
-}
-
-impl Drop for CallbackGuard {
-    fn drop(&mut self) {
-        IN_CALLBACK.with(|n| n.set(n.get().saturating_sub(1)));
-    }
-}
-
 unsafe extern "C-unwind" fn output_callback(
     refcon: *mut c_void,
     source_refcon: *mut c_void,
@@ -67,12 +52,11 @@ unsafe extern "C-unwind" fn output_callback(
     }
     // SAFETY: `refcon` es el `Arc<Output>` de la sesión, vivo mientras haya
     // callbacks; se clona para que el cierre siga vivo aunque la sesión se
-    // suelte durante la llamada.
+    // suelte durante la llamada (y se suelta después de desmarcar el hilo).
     let output = unsafe { Arc::clone(&*(refcon as *const Arc<Output>)) };
     // SAFETY: VideoToolbox pasa una muestra válida durante la llamada (o nula).
     let sample = unsafe { sample.as_ref() }.filter(|_| status == 0).ok_or(status);
-    let _guard = CallbackGuard::enter();
-    crate::from_system(|| output(sample));
+    crate::deliver(&IN_CALLBACK, || output(sample));
 }
 
 impl CompressionSession {
@@ -211,12 +195,8 @@ impl Drop for CompressionSession {
             output: self.output,
             invalidated: self.invalidated.load(Ordering::Acquire),
         };
-        if IN_CALLBACK.with(Cell::get) == 0 {
-            teardown.run();
-        } else {
-            // Soltada desde un callback de VideoToolbox: drenar aquí esperaría a
-            // ese mismo callback. Se cierra en otro hilo cuando termine.
-            crate::process::spawn_detached("midulive-vt-teardown", move || teardown.run());
-        }
+        // Soltada desde un callback de VideoToolbox, drenar aquí esperaría a ese
+        // mismo callback: se cierra en otro hilo cuando termine.
+        crate::outside_callback(&IN_CALLBACK, "midulive-vt-teardown", move || teardown.run());
     }
 }

@@ -42,27 +42,6 @@ thread_local! {
     static IN_CALLBACK: Cell<u32> = const { Cell::new(0) };
 }
 
-struct CallbackGuard;
-
-impl CallbackGuard {
-    fn enter() -> Self {
-        IN_CALLBACK.with(|n| n.set(n.get() + 1));
-        Self
-    }
-}
-
-impl Drop for CallbackGuard {
-    fn drop(&mut self) {
-        IN_CALLBACK.with(|n| n.set(n.get().saturating_sub(1)));
-    }
-}
-
-/// Entrega una muestra al manejador, marcando el hilo mientras dura.
-fn deliver(f: impl FnOnce()) {
-    let _guard = CallbackGuard::enter();
-    crate::from_system(f);
-}
-
 pub struct SinkIvars {
     handler: Arc<dyn SampleHandler>,
     /// En ScreenCaptureKit: el código con el que el sistema detuvo la captura.
@@ -90,7 +69,7 @@ define_class!(
             // SAFETY: flujo válido durante la llamada; sólo lee su reloj.
             let clock = unsafe { stream.synchronizationClock() };
             let handler = &self.ivars().handler;
-            deliver(|| {
+            crate::deliver(&IN_CALLBACK, || {
                 if kind == SCStreamOutputType::Screen {
                     handler.video(sample, clock.as_deref());
                 } else if kind == SCStreamOutputType::Audio {
@@ -120,7 +99,7 @@ define_class!(
             let ivars = self.ivars();
             // SAFETY: sesión viva (recién cargada del Weak); sólo lee su reloj.
             let clock = ivars.session.as_ref().and_then(Weak::load).and_then(|s| unsafe { s.synchronizationClock() });
-            deliver(|| {
+            crate::deliver(&IN_CALLBACK, || {
                 if ivars.video {
                     ivars.handler.video(sample, clock.as_deref());
                 } else {
@@ -1018,12 +997,8 @@ impl Drop for CaptureSession {
             _sink: self.sink.clone(),
             queue: self.queue.clone(),
         };
-        if IN_CALLBACK.with(Cell::get) == 0 {
-            teardown.run();
-        } else {
-            // Soltada desde una muestra: esperar a la cola desde ella la bloquearía.
-            crate::process::spawn_detached("midulive-capture-teardown", move || teardown.run());
-        }
+        // Soltada desde una muestra, se cierra en otro hilo.
+        crate::outside_callback(&IN_CALLBACK, "midulive-capture-teardown", move || teardown.run());
     }
 }
 
