@@ -148,6 +148,28 @@ struct Pipeline {
     governor: Option<Mutex<Governor>>,
 }
 
+impl Pipeline {
+    /// Abre el codificador de `cfg` volcando en un reparto nuevo, que ya lleva
+    /// los metadatos del flujo. Abrirlo y precalentarlo tarda: se hace fuera de
+    /// `session.lock()` para no bloquear las estadísticas de la interfaz.
+    fn open(cfg: &VideoEncoderConfig, audio_kbps: u32, governed: bool) -> Result<Self> {
+        let info = SessionInfo {
+            width: cfg.width,
+            height: cfg.height,
+            fps: cfg.fps,
+            video_kbps: cfg.bitrate_kbps,
+            audio_kbps,
+            hevc: cfg.kind.is_hevc(),
+        };
+        let hub = Arc::new(Hub::default());
+        hub.push(&flv::metadata_packet(&info.stream_info()));
+        let sink_hub = hub.clone();
+        let encoder = Arc::new(VideoEncoder::new(cfg, Box::new(move |pkt| sink_hub.push(&pkt)))?);
+        let governor = governed.then(|| Mutex::new(Governor::new(cfg.bitrate_kbps, 1)));
+        Ok(Self { encoder, kind: cfg.kind, hub, info, governor })
+    }
+}
+
 struct Session {
     /// Por lienzo: [principal, vertical].
     pipelines: [Option<Pipeline>; 2],
@@ -949,8 +971,6 @@ impl Engine {
     }
 
     /// Codificador y reparto del lienzo `canvas`, creándolos si hace falta.
-    /// El codificador se abre y precalienta fuera de `session.lock()` para no
-    /// bloquear las consultas de estadísticas desde la interfaz.
     fn ensure_pipeline(&self, canvas: Canvas, config: &Config) -> Result<Arc<Hub>> {
         let _init = self.inner.pipeline_init.lock();
         {
@@ -984,16 +1004,6 @@ impl Engine {
         if video_kbps < config.canvas_bitrate(canvas) {
             log::info!("{width}×{height}: {video_kbps} kbps, el máximo que admiten todos sus destinos");
         }
-        let info = SessionInfo {
-            width,
-            height,
-            fps: video.fps,
-            video_kbps,
-            audio_kbps: out.audio_bitrate_kbps,
-            hevc: kind.is_hevc(),
-        };
-        let hub = Arc::new(Hub::default());
-        hub.push(&flv::metadata_packet(&info.stream_info()));
         let encoder_cfg = VideoEncoderConfig {
             width,
             height,
@@ -1006,18 +1016,29 @@ impl Engine {
             real_time: true,
             quality: None,
         };
-        let sink_hub = hub.clone();
-        let encoder = Arc::new(VideoEncoder::new(&encoder_cfg, Box::new(move |pkt| sink_hub.push(&pkt)))?);
+        let pipeline = Pipeline::open(&encoder_cfg, out.audio_bitrate_kbps, out.dynamic_bitrate)?;
+        let hub = pipeline.hub.clone();
+        self.install_pipeline(config, pipeline, |session| &mut session.pipelines[ix(canvas)])?;
+        Ok(hub)
+    }
+
+    /// Pone `pipeline` en su hueco de la sesión (creándola si hace falta), con
+    /// el audio, y se lo pasa al compositor.
+    fn install_pipeline(
+        &self,
+        config: &Config,
+        pipeline: Pipeline,
+        slot: impl FnOnce(&mut Session) -> &mut Option<Pipeline>,
+    ) -> Result<()> {
         let mut guard = self.inner.session.lock();
         let session = self.ensure_session(&mut guard, config)?;
-        session.audio.add(&hub);
-        let governor = out.dynamic_bitrate.then(|| Mutex::new(Governor::new(video_kbps, 1)));
-        session.pipelines[ix(canvas)] = Some(Pipeline { encoder, kind, hub: hub.clone(), info, governor });
+        session.audio.add(&pipeline.hub);
+        *slot(session) = Some(pipeline);
         self.inner.publish_encoders(Some(session));
         drop(guard);
         // Fuerza recomposición a resolución completa en el siguiente tick.
         self.inner.scene_version.fetch_add(1, Ordering::Release);
-        Ok(hub)
+        Ok(())
     }
 
     /// Suelta los lienzos que ya no emiten ni graban (y la sesión si no queda ninguno).
@@ -1061,16 +1082,6 @@ impl Engine {
         }
         let out = &config.output;
         let kind = out.record_codec.encoder_kind();
-        let info = SessionInfo {
-            width: video.width,
-            height: video.height,
-            fps: video.fps,
-            video_kbps,
-            audio_kbps: out.audio_bitrate_kbps,
-            hevc: kind.is_hevc(),
-        };
-        let hub = Arc::new(Hub::default());
-        hub.push(&flv::metadata_packet(&info.stream_info()));
         let encoder_cfg = VideoEncoderConfig {
             width: video.width,
             height: video.height,
@@ -1083,18 +1094,10 @@ impl Engine {
             real_time: false,
             quality: out.record_quality.vt_quality(),
         };
-        let sink_hub = hub.clone();
-        let encoder = Arc::new(VideoEncoder::new(&encoder_cfg, Box::new(move |pkt| sink_hub.push(&pkt)))?);
-        let mut guard = self.inner.session.lock();
-        let session = self.ensure_session(&mut guard, config)?;
-        session.audio.add(&hub);
-        let requester = requester_for(&encoder);
-        let stream_info = info.stream_info();
-        session.recording = Some(Pipeline { encoder, kind, hub: hub.clone(), info, governor: None });
-        self.inner.publish_encoders(Some(session));
-        drop(guard);
-        self.inner.scene_version.fetch_add(1, Ordering::Release);
-        Ok((hub, stream_info, requester))
+        let pipeline = Pipeline::open(&encoder_cfg, out.audio_bitrate_kbps, false)?;
+        let opened = (pipeline.hub.clone(), pipeline.info.stream_info(), requester_for(&pipeline.encoder));
+        self.install_pipeline(config, pipeline, |session| &mut session.recording)?;
+        Ok(opened)
     }
 
     fn keyframe_requester(&self, canvas: Canvas) -> KeyframeRequester {
