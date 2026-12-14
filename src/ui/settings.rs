@@ -5,7 +5,7 @@ use super::twitch::lucide;
 use super::{AppIcon, palette};
 use crate::i18n::tr;
 use crate::config::{
-    AUDIO_BITRATES, Canvas, Destination, EncoderKind, FRAME_RATES, H264Profile, MouseAction, Platform, RESOLUTIONS,
+    AUDIO_BITRATES, Canvas, Config, Destination, EncoderKind, FRAME_RATES, H264Profile, MouseAction, Platform, RESOLUTIONS,
     RateControl,
     RecordCodec, RecordQuality, VERTICAL_RESOLUTIONS, YouTubeClient,
 };
@@ -224,38 +224,27 @@ impl SettingsView {
                 })
             }),
         ];
-        let bitrate = cx.new(|cx| {
-            InputState::new(window, cx).default_value(config.output.video_bitrate_kbps.to_string()).placeholder("6000")
-        });
-        subs.push(cx.subscribe(&bitrate, |this: &mut Self, state, ev: &InputEvent, cx| {
-            if !matches!(ev, InputEvent::Change) {
-                return;
-            }
-            if let Ok(kbps) = state.read(cx).value().trim().parse::<u32>() {
-                if (200..=100_000).contains(&kbps) {
-                    this.main.update(cx, |m, cx| {
-                        m.config.output.video_bitrate_kbps = kbps;
-                        m.settings_changed(cx);
-                    });
-                }
-            }
-        }));
-        let vertical_bitrate = cx.new(|cx| {
-            InputState::new(window, cx).default_value(config.vertical.bitrate_kbps.to_string()).placeholder("6000")
-        });
-        subs.push(cx.subscribe(&vertical_bitrate, |this: &mut Self, state, ev: &InputEvent, cx| {
-            if !matches!(ev, InputEvent::Change) {
-                return;
-            }
-            if let Ok(kbps) = state.read(cx).value().trim().parse::<u32>()
-                && (200..=100_000).contains(&kbps)
-            {
-                this.main.update(cx, |m, cx| {
-                    m.config.vertical.bitrate_kbps = kbps;
-                    m.settings_changed(cx);
-                });
-            }
-        }));
+        // Bitrate de vídeo del lienzo principal y del vertical.
+        let set_main: fn(&mut Config, u32) = |c, kbps| c.output.video_bitrate_kbps = kbps;
+        let set_vertical: fn(&mut Config, u32) = |c, kbps| c.vertical.bitrate_kbps = kbps;
+        let [bitrate, vertical_bitrate] =
+            [(config.output.video_bitrate_kbps, set_main), (config.vertical.bitrate_kbps, set_vertical)].map(|(kbps, set)| {
+                let state = cx.new(|cx| InputState::new(window, cx).default_value(kbps.to_string()).placeholder("6000"));
+                subs.push(cx.subscribe(&state, move |this: &mut Self, state, ev: &InputEvent, cx| {
+                    if !matches!(ev, InputEvent::Change) {
+                        return;
+                    }
+                    if let Ok(kbps) = state.read(cx).value().trim().parse::<u32>()
+                        && (200..=100_000).contains(&kbps)
+                    {
+                        this.main.update(cx, |m, cx| {
+                            set(&mut m.config, kbps);
+                            m.settings_changed(cx);
+                        });
+                    }
+                }));
+                state
+            });
         let record_dir = cx.new(|cx| InputState::new(window, cx).default_value(config.output.record_dir.clone()));
         subs.push(cx.subscribe(&record_dir, |this: &mut Self, state, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
