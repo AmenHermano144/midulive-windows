@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopCommonModes};
+use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop};
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventMask, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy,
     CGEventType, CGPreflightPostEventAccess, CGRequestPostEventAccess,
@@ -121,8 +121,7 @@ fn run(state: State) {
     let Some(run_loop) = CFRunLoop::current() else {
         return;
     };
-    // SAFETY: constante de CoreFoundation, siempre inicializada.
-    run_loop.add_source(Some(&source), unsafe { kCFRunLoopCommonModes });
+    run_loop.add_source(Some(&source), crate::consts::kCFRunLoopCommonModes());
     CGEvent::tap_enable(&port, true);
     let _ = state.port.set(port);
     CFRunLoop::run();

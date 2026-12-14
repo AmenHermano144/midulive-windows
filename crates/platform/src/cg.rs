@@ -4,7 +4,6 @@ use objc2_app_kit::NSBitmapImageRep;
 use objc2_core_foundation::{CFRetained, CFString, CGRect};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextGetBytesPerRow, CGBitmapContextGetData, CGColorSpace, CGContext, CGImage, CGPath,
-    kCGColorSpaceExtendedLinearSRGB, kCGColorSpaceSRGB,
 };
 use objc2_foundation::NSData;
 use std::ffi::c_void;
@@ -18,15 +17,11 @@ unsafe impl Send for CachedSpace {}
 // SAFETY: ver `Send`.
 unsafe impl Sync for CachedSpace {}
 
-static SRGB: LazyLock<CachedSpace> = LazyLock::new(|| {
-    // SAFETY: constante inmutable del framework.
-    CachedSpace(CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })))
-});
+static SRGB: LazyLock<CachedSpace> =
+    LazyLock::new(|| CachedSpace(CGColorSpace::with_name(Some(crate::consts::kCGColorSpaceSRGB()))));
 
-static LINEAR_SRGB: LazyLock<CachedSpace> = LazyLock::new(|| {
-    // SAFETY: constante inmutable del framework.
-    CachedSpace(CGColorSpace::with_name(Some(unsafe { kCGColorSpaceExtendedLinearSRGB })))
-});
+static LINEAR_SRGB: LazyLock<CachedSpace> =
+    LazyLock::new(|| CachedSpace(CGColorSpace::with_name(Some(crate::consts::kCGColorSpaceExtendedLinearSRGB()))));
 
 /// Espacio de color sRGB.
 pub fn srgb() -> Option<CFRetained<CGColorSpace>> {

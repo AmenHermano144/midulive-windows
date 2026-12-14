@@ -5,9 +5,7 @@ use crate::cv::PixelBuffer;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::CFRetained;
-use objc2_core_video::{
-    CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, kCVMetalTextureUsage,
-};
+use objc2_core_video::{CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture};
 use objc2_metal::{
     MTLDevice, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassColorAttachmentDescriptor,
     MTLRenderPassDescriptor, MTLRenderPipelineColorAttachmentDescriptor, MTLRenderPipelineDescriptor,
@@ -105,8 +103,7 @@ impl MetalTextureCache {
             return None;
         }
         let attrs = dict();
-        // SAFETY: `kCVMetalTextureUsage` es una clave CFString constante de CoreVideo.
-        unsafe { set_i32(&attrs, kCVMetalTextureUsage, usage.bits() as i32) };
+        set_i32(&attrs, crate::consts::kCVMetalTextureUsage(), usage.bits() as i32);
         let mut raw: *mut CVMetalTexture = std::ptr::null_mut();
         // SAFETY: caché, buffer y diccionario válidos; `raw` es salida local.
         let status = unsafe {

@@ -15,6 +15,7 @@
 //! compositor espera a que acabe el trabajo de Metal antes de publicar).
 
 use crate::cf::{as_cfdict, dict, set_bool, set_i32};
+use crate::consts;
 use objc2_core_foundation::{CFRetained, CFString};
 use objc2_core_graphics::{CGBitmapContextCreate, CGBlendMode, CGColorSpace, CGContext, CGImage};
 use objc2_core_video::{
@@ -23,12 +24,7 @@ use objc2_core_video::{
     CVPixelBufferGetHeight, CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType,
     CVPixelBufferGetPlaneCount, CVPixelBufferGetWidth, CVPixelBufferGetWidthOfPlane, CVPixelBufferIsPlanar,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferPool, CVPixelBufferPoolFlushFlags,
-    CVPixelBufferUnlockBaseAddress, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
-    kCVImageBufferColorPrimaries_P3_D65, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB,
-    kCVImageBufferYCbCrMatrixKey,
-    kCVImageBufferYCbCrMatrix_ITU_R_601_4, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVPixelBufferHeightKey,
-    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey, kCVPixelBufferPixelFormatTypeKey,
-    kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
+    CVPixelBufferUnlockBaseAddress, kCVPixelFormatType_32BGRA,
 };
 use std::ptr::NonNull;
 
@@ -62,24 +58,21 @@ impl PixelBuffer {
 
     /// ¿Declara matriz BT.601? (Por defecto se asume BT.709.)
     pub fn is_bt601(&self) -> bool {
-        // SAFETY: la clave es una constante del framework y el puntero del modo
-        // de adjunto puede ser nulo (no interesa).
-        let attachment = unsafe { CVBuffer::attachment(&self.0, kCVImageBufferYCbCrMatrixKey, std::ptr::null_mut()) };
-        let Some(value) = attachment else { return false };
-        // SAFETY: constante inmutable del framework.
-        let bt601 = unsafe { kCVImageBufferYCbCrMatrix_ITU_R_601_4 };
-        value.downcast_ref::<CFString>() == Some(bt601)
+        self.has_attachment(consts::kCVImageBufferYCbCrMatrixKey(), consts::kCVImageBufferYCbCrMatrix_ITU_R_601_4())
     }
 
     /// ¿Declara primarios Display P3 (cámaras Continuity/iPhone o vídeos P3)?
     pub fn is_p3(&self) -> bool {
-        // SAFETY: la clave es una constante del framework y el puntero del modo
-        // de adjunto puede ser nulo (no interesa).
-        let attachment = unsafe { CVBuffer::attachment(&self.0, kCVImageBufferColorPrimariesKey, std::ptr::null_mut()) };
-        let Some(value) = attachment else { return false };
-        // SAFETY: constante inmutable del framework.
-        let p3 = unsafe { kCVImageBufferColorPrimaries_P3_D65 };
-        value.downcast_ref::<CFString>() == Some(p3)
+        self.has_attachment(consts::kCVImageBufferColorPrimariesKey(), consts::kCVImageBufferColorPrimaries_P3_D65())
+    }
+
+    /// ¿Lleva el adjunto `key` con el valor `value`?
+    #[inline]
+    fn has_attachment(&self, key: &CFString, value: &CFString) -> bool {
+        // SAFETY: buffer y clave válidos; el puntero del modo de adjunto puede
+        // ser nulo (no interesa).
+        let attachment = unsafe { CVBuffer::attachment(&self.0, key, std::ptr::null_mut()) };
+        attachment.is_some_and(|v| v.downcast_ref::<CFString>() == Some(value))
     }
 
     /// Bloquea la memoria para leerla. Se desbloquea al soltar el guardián.
@@ -311,14 +304,11 @@ unsafe impl Sync for BufferPool {}
 /// VideoToolbox recibe los mismos como atributos de origen de sus sesiones.
 pub(crate) fn buffer_attributes(width: u32, height: u32, pixel_format: u32) -> crate::cf::Dict {
     let attrs = dict();
-    // SAFETY: constantes inmutables del framework.
-    unsafe {
-        set_i32(&attrs, kCVPixelBufferPixelFormatTypeKey, pixel_format as i32);
-        set_i32(&attrs, kCVPixelBufferWidthKey, width as i32);
-        set_i32(&attrs, kCVPixelBufferHeightKey, height as i32);
-        set_bool(&attrs, kCVPixelBufferMetalCompatibilityKey, true);
-        attrs.set(kCVPixelBufferIOSurfacePropertiesKey, &dict());
-    }
+    set_i32(&attrs, consts::kCVPixelBufferPixelFormatTypeKey(), pixel_format as i32);
+    set_i32(&attrs, consts::kCVPixelBufferWidthKey(), width as i32);
+    set_i32(&attrs, consts::kCVPixelBufferHeightKey(), height as i32);
+    set_bool(&attrs, consts::kCVPixelBufferMetalCompatibilityKey(), true);
+    attrs.set(consts::kCVPixelBufferIOSurfacePropertiesKey(), &dict());
     attrs
 }
 
@@ -365,17 +355,20 @@ impl BufferPool {
             return None;
         }
         let mode = CVAttachmentMode::ShouldPropagate;
-        // SAFETY: claves y valores son constantes CFString del framework.
+        let matrix = match self.matrix {
+            ColorMatrix::Bt601 => consts::kCVImageBufferYCbCrMatrix_ITU_R_601_4(),
+            ColorMatrix::Bt709 => consts::kCVImageBufferYCbCrMatrix_ITU_R_709_2(),
+        };
+        // SAFETY: claves del framework con valores CFString del framework, el
+        // tipo que documenta cada una.
         unsafe {
-            let matrix = match self.matrix {
-                ColorMatrix::Bt601 => kCVImageBufferYCbCrMatrix_ITU_R_601_4,
-                ColorMatrix::Bt709 => kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-            };
-            CVBuffer::set_attachment(&buf, kCVImageBufferYCbCrMatrixKey, matrix, mode);
-            CVBuffer::set_attachment(&buf, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, mode);
+            CVBuffer::set_attachment(&buf, consts::kCVImageBufferYCbCrMatrixKey(), matrix, mode);
+            let primaries = consts::kCVImageBufferColorPrimaries_ITU_R_709_2();
+            CVBuffer::set_attachment(&buf, consts::kCVImageBufferColorPrimariesKey(), primaries, mode);
             // El compositor trabaja en sRGB sin aplicar la OETF de cámara BT.709:
             // etiquetar como sRGB (1-13-1) evita el lavado de contraste en QuickTime y preview.
-            CVBuffer::set_attachment(&buf, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, mode);
+            let transfer = consts::kCVImageBufferTransferFunction_sRGB();
+            CVBuffer::set_attachment(&buf, consts::kCVImageBufferTransferFunctionKey(), transfer, mode);
         }
         Some(buf)
     }

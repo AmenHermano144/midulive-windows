@@ -569,7 +569,7 @@ fn stop_sc_stream(stream: &SCStream, sink: &SampleSink, has_audio: bool, keep: K
 
 // ---------- AVFoundation ----------
 
-fn media_type(video: bool) -> Option<&'static AVMediaType> {
+pub(crate) fn media_type(video: bool) -> Option<&'static AVMediaType> {
     // SAFETY: constantes inmutables del framework.
     unsafe { if video { AVMediaTypeVideo } else { AVMediaTypeAudio } }
 }

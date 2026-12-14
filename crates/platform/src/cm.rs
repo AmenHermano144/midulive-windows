@@ -10,7 +10,7 @@ use objc2_core_foundation::{CFArray, CFBoolean, CFData, CFDictionary, CFRetained
 use objc2_core_media::{
     CMAudioFormatDescriptionGetStreamBasicDescription, CMBlockBuffer, CMClock, CMSampleBuffer, CMSyncConvertTime,
     CMTime, CMTimeFlags, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms,
-    kCMSampleAttachmentKey_NotSync, kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+    kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
 };
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -180,9 +180,7 @@ impl SampleBufferExt for CMSampleBuffer {
         let array = unsafe { &*(&*array as *const CFArray as *const CFArray<CFType>) };
         let Some(first) = array.get(0) else { return true };
         let Ok(attachments) = first.downcast::<CFDictionary>() else { return true };
-        // SAFETY: constante inmutable del framework.
-        let key = unsafe { kCMSampleAttachmentKey_NotSync };
-        match string_keyed(&attachments).get(key) {
+        match string_keyed(&attachments).get(crate::consts::kCMSampleAttachmentKey_NotSync()) {
             Some(value) => value.downcast_ref::<CFBoolean>().is_some_and(|b| !b.as_bool()),
             None => true,
         }
