@@ -4,8 +4,8 @@
 use super::pkce::{Pkce, random_state};
 use crate::i18n::tr;
 use crate::twitch::http::{self, Body, Response, encode, form};
+use crate::oauth::TokenStore;
 use anyhow::{Context, Result, anyhow, bail};
-use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::Value;
 use std::io::{ErrorKind, Read, Write};
@@ -400,76 +400,36 @@ pub struct ChatPage {
     pub offline: bool,
 }
 
-struct Session {
-    access: String,
-    refresh: String,
-    generation: u64,
-}
-
-type RefreshCallback = Box<dyn Fn(String, String) + Send + Sync>;
-
 pub struct Client {
     pub client_id: String,
     client_secret: Option<String>,
-    session: Mutex<Session>,
-    /// Un solo refresco a la vez, con la petición fuera del cerrojo de `session`
-    /// (la interfaz lo toma para leer los tokens).
-    refreshing: Mutex<()>,
-    on_refresh: Mutex<Option<RefreshCallback>>,
+    oauth: TokenStore,
 }
 
 impl Client {
     pub fn new(client_id: String, client_secret: Option<String>, access: String, refresh: String) -> Self {
-        Self {
-            client_id,
-            client_secret,
-            session: Mutex::new(Session { access, refresh, generation: 0 }),
-            refreshing: Mutex::new(()),
-            on_refresh: Mutex::new(None),
-        }
+        Self { client_id, client_secret, oauth: TokenStore::new(access, refresh) }
     }
 
     pub fn set_on_refresh(&self, callback: impl Fn(String, String) + Send + Sync + 'static) {
-        *self.on_refresh.lock() = Some(Box::new(callback));
+        self.oauth.set_on_refresh(callback);
     }
 
     pub fn tokens(&self) -> (String, String) {
-        let s = self.session.lock();
-        (s.access.clone(), s.refresh.clone())
+        self.oauth.tokens()
     }
 
     fn refresh(&self, generation: u64) -> Result<()> {
-        let _one = self.refreshing.lock();
-        let refresh = {
-            let s = self.session.lock();
-            if s.generation != generation {
-                return Ok(());
+        self.oauth.refresh(generation, |refresh| {
+            if refresh.is_empty() {
+                return Err(NeedsLogin.into());
             }
-            s.refresh.clone()
-        };
-        if refresh.is_empty() {
-            return Err(NeedsLogin.into());
-        }
-        let fields = vec![
-            ("client_id", self.client_id.as_str()),
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh.as_str()),
-        ];
-        let tokens = token_request(&with_secret(fields, self.client_secret.as_deref()))?;
-        let (access, refresh) = {
-            let mut s = self.session.lock();
-            s.access = tokens.access_token;
+            let fields =
+                vec![("client_id", self.client_id.as_str()), ("grant_type", "refresh_token"), ("refresh_token", refresh)];
+            let tokens = token_request(&with_secret(fields, self.client_secret.as_deref()))?;
             // Google sólo devuelve un refresh token nuevo de vez en cuando.
-            if !tokens.refresh_token.is_empty() {
-                s.refresh = tokens.refresh_token;
-            }
-            s.generation += 1;
-            (s.access.clone(), s.refresh.clone())
-        };
-        if let Some(cb) = self.on_refresh.lock().as_ref() {
-            cb(access, refresh);
-        }
-        Ok(())
+            Ok((tokens.access_token, Some(tokens.refresh_token).filter(|r| !r.is_empty())))
+        })
     }
 
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
@@ -478,10 +438,7 @@ impl Client {
             let auth = format!("Bearer {token}");
             http::request(method, &url, &[("Authorization", &auth)], body.map_or(Body::None, Body::Json))
         };
-        let (token, generation) = {
-            let s = self.session.lock();
-            (s.access.clone(), s.generation)
-        };
+        let (token, generation) = self.oauth.access_token();
         let mut resp = send(&token)?;
         if resp.status == 401 {
             self.refresh(generation)?;

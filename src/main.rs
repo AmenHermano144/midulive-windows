@@ -10,6 +10,7 @@ mod i18n;
 mod config;
 mod engine;
 mod logging;
+mod oauth;
 mod obs_import;
 mod selftest;
 mod twitch;

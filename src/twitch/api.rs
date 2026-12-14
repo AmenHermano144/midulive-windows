@@ -5,7 +5,7 @@ use super::http::{self, Body, Response, form};
 use anyhow::{Result, anyhow, bail};
 use super::commands::Command;
 use crate::i18n::tr;
-use parking_lot::Mutex;
+use crate::oauth::TokenStore;
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
@@ -164,76 +164,36 @@ struct Data<T> {
     data: Vec<T>,
 }
 
-struct Session {
-    access: String,
-    refresh: String,
-    /// Aumenta en cada renovación: evita renovar dos veces con el mismo refresh
-    /// token (en clientes públicos sólo vale una vez).
-    generation: u64,
-}
-
-type RefreshCallback = Box<dyn Fn(String, String) + Send + Sync>;
-
 /// Cliente compartido entre hilos (API y chat). Renueva el token al recibir un 401.
 pub struct Client {
     pub client_id: String,
-    session: Mutex<Session>,
-    /// Un solo refresco a la vez (sólo lo toman los hilos de fondo). La petición
-    /// va sin el cerrojo de `session`: la interfaz lo toma para leer los tokens
-    /// y con la red mal se quedaría congelada lo que tardase.
-    refreshing: Mutex<()>,
-    /// Avisa inmediatamente tras rotar tokens (en Twitch el refresh token sólo vale una vez).
-    on_refresh: Mutex<Option<RefreshCallback>>,
+    oauth: TokenStore,
 }
 
 impl Client {
     pub fn new(client_id: String, access: String, refresh: String) -> Self {
-        Self {
-            client_id,
-            session: Mutex::new(Session { access, refresh, generation: 0 }),
-            refreshing: Mutex::new(()),
-            on_refresh: Mutex::new(None),
-        }
+        Self { client_id, oauth: TokenStore::new(access, refresh) }
     }
 
     pub fn set_on_refresh(&self, callback: impl Fn(String, String) + Send + Sync + 'static) {
-        *self.on_refresh.lock() = Some(Box::new(callback));
+        self.oauth.set_on_refresh(callback);
     }
 
-    /// (access, refresh) actuales, para guardarlos en la configuración.
     pub fn tokens(&self) -> (String, String) {
-        let s = self.session.lock();
-        (s.access.clone(), s.refresh.clone())
+        self.oauth.tokens()
     }
 
-    /// Token actual y su generación.
     pub fn access_token(&self) -> (String, u64) {
-        let s = self.session.lock();
-        (s.access.clone(), s.generation)
+        self.oauth.access_token()
     }
 
-    /// Renueva el token si nadie lo ha hecho desde `generation`.
+    /// Renueva el token si nadie lo ha hecho desde `generation`. Twitch
+    /// siempre devuelve un refresh token nuevo.
     pub fn refresh(&self, generation: u64) -> Result<()> {
-        let _one = self.refreshing.lock();
-        let refresh = {
-            let s = self.session.lock();
-            if s.generation != generation {
-                return Ok(());
-            }
-            s.refresh.clone()
-        };
-        let tokens = refresh_tokens(&self.client_id, &refresh)?;
-        let (access, refresh) = {
-            let mut s = self.session.lock();
-            s.access = tokens.access_token;
-            s.refresh = tokens.refresh_token;
-            s.generation += 1;
-            (s.access.clone(), s.refresh.clone())
-        };
-        if let Some(cb) = self.on_refresh.lock().as_ref() {
-            cb(access, refresh);
-        }
-        Ok(())
+        self.oauth.refresh(generation, |refresh| {
+            let tokens = refresh_tokens(&self.client_id, refresh)?;
+            Ok((tokens.access_token, Some(tokens.refresh_token)))
+        })
     }
 
     /// Ejecuta la petición con el token actual; si caducó, lo renueva y reintenta una vez.
