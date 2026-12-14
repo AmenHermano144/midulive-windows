@@ -33,6 +33,30 @@ fn store_f32(a: &AtomicU32, v: f32) {
     a.store(v.to_bits(), Ordering::Relaxed);
 }
 
+/// Pico por canal entre dos lecturas: lo sube el hilo de audio y lo vacía
+/// el medidor de la interfaz.
+#[derive(Default)]
+struct PeakMeter([AtomicU32; 2]);
+
+impl PeakMeter {
+    /// Sube el pico de cada canal que `peak` supere.
+    fn raise(&self, peak: [f32; 2]) {
+        for ch in 0..2 {
+            if peak[ch] > load_f32(&self.0[ch]) {
+                store_f32(&self.0[ch], peak[ch]);
+            }
+        }
+    }
+
+    /// Pico por canal desde la última lectura; vuelve a empezar desde cero.
+    fn take(&self) -> (f32, f32) {
+        (
+            f32::from_bits(self.0[0].swap(0, Ordering::Relaxed)),
+            f32::from_bits(self.0[1].swap(0, Ordering::Relaxed)),
+        )
+    }
+}
+
 /// Una entrada del mezclador (micrófono, audio del sistema…).
 pub struct AudioInput {
     buf: Mutex<InputBuffer>,
@@ -41,7 +65,7 @@ pub struct AudioInput {
     primed: AtomicBool,
     volume: AtomicU32,
     muted: AtomicBool,
-    peak: [AtomicU32; 2],
+    peak: PeakMeter,
     /// Marca de tiempo (ns) del último push; para saber si la entrada está viva.
     last_push_ns: AtomicU64,
     /// Micrófono: si sólo llega señal por un canal, se oye por los dos.
@@ -181,7 +205,7 @@ impl Default for AudioInput {
             primed: AtomicBool::new(false),
             volume: AtomicU32::new(1.0f32.to_bits()),
             muted: AtomicBool::new(false),
-            peak: [AtomicU32::new(0), AtomicU32::new(0)],
+            peak: PeakMeter::default(),
             last_push_ns: AtomicU64::new(0),
             fix_one_sided: false,
             voice_processing: AtomicBool::new(false),
@@ -268,10 +292,7 @@ impl AudioInput {
 
     /// Pico por canal (0..1+) desde la última lectura.
     pub fn take_peak(&self) -> (f32, f32) {
-        (
-            f32::from_bits(self.peak[0].swap(0, Ordering::Relaxed)),
-            f32::from_bits(self.peak[1].swap(0, Ordering::Relaxed)),
-        )
+        self.peak.take()
     }
 
     pub fn is_live(&self) -> bool {
@@ -499,12 +520,7 @@ impl AudioInput {
             }
         }
         buf.drain(..n);
-        for ch in 0..2 {
-            let prev = load_f32(&self.peak[ch]);
-            if peak[ch] > prev {
-                store_f32(&self.peak[ch], peak[ch]);
-            }
-        }
+        self.peak.raise(peak);
         true
     }
 }
@@ -695,7 +711,7 @@ pub struct Mixer {
     encodings: Mutex<Vec<Encoding>>,
     /// Limitador del máster (ver `voice::Limiter`); sólo lo usa el hilo de audio.
     limiter: Mutex<Limiter>,
-    master_peak: [AtomicU32; 2],
+    master_peak: PeakMeter,
     running: AtomicBool,
 }
 
@@ -707,7 +723,7 @@ impl Mixer {
             media: Mutex::new(Vec::new()),
             encodings: Mutex::default(),
             limiter: Mutex::default(),
-            master_peak: [AtomicU32::new(0), AtomicU32::new(0)],
+            master_peak: PeakMeter::default(),
             running: AtomicBool::new(true),
         });
         let weak = Arc::downgrade(&mixer);
@@ -776,11 +792,7 @@ impl Mixer {
                 peak[ch] = peak[ch].max(s.abs());
             }
         }
-        for ch in 0..2 {
-            if peak[ch] > load_f32(&self.master_peak[ch]) {
-                store_f32(&self.master_peak[ch], peak[ch]);
-            }
-        }
+        self.master_peak.raise(peak);
         for encoding in self.encodings.lock().iter_mut() {
             encoding.encode(mix, block_time, discontinuity);
         }
@@ -792,10 +804,7 @@ impl Mixer {
     }
 
     pub fn take_master_peak(&self) -> (f32, f32) {
-        (
-            f32::from_bits(self.master_peak[0].swap(0, Ordering::Relaxed)),
-            f32::from_bits(self.master_peak[1].swap(0, Ordering::Relaxed)),
-        )
+        self.master_peak.take()
     }
 
     pub fn start_encoding(&self, bitrate_kbps: u32, sink: AudioSinkFn) -> Result<Instant> {
@@ -1138,7 +1147,7 @@ mod tests {
             media: Mutex::new(Vec::new()),
             encodings: Mutex::default(),
             limiter: Mutex::default(),
-            master_peak: [AtomicU32::new(0), AtomicU32::new(0)],
+            master_peak: PeakMeter::default(),
             running: AtomicBool::new(false),
         };
         let input = Arc::new(AudioInput::default());
@@ -1162,7 +1171,7 @@ mod tests {
             media: Mutex::new(Vec::new()),
             encodings: Mutex::default(),
             limiter: Mutex::default(),
-            master_peak: [AtomicU32::new(0), AtomicU32::new(0)],
+            master_peak: PeakMeter::default(),
             running: AtomicBool::new(false),
         };
         let mut mix = vec![0f32; BLOCK_FRAMES * CHANNELS];
@@ -1195,7 +1204,7 @@ mod tests {
             media: Mutex::new(Vec::new()),
             encodings: Mutex::default(),
             limiter: Mutex::default(),
-            master_peak: [AtomicU32::new(0), AtomicU32::new(0)],
+            master_peak: PeakMeter::default(),
             running: AtomicBool::new(false),
         };
         mixer.mic.set_voice_processing(true);
