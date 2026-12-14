@@ -386,12 +386,10 @@ fn save_png(frame: Option<crate::engine::sys::PixelBuffer>, path: &str) {
         eprintln!("sin frame para {path}");
         return;
     };
-    objc2::rc::autoreleasepool(|_| {
-        match platform::ci::write_png(&frame, path) {
-            Ok(()) => println!("PNG {path}"),
-            Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
-        }
-    });
+    match platform::ci::write_png(&frame, path) {
+        Ok(()) => println!("PNG {path}"),
+        Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
+    }
 }
 
 /// Sonda de conectividad: abre una sesión RTMP(S) real contra el servidor de ingesta
