@@ -709,30 +709,19 @@ impl LivePanel {
         let label = |text: &'static str| div().text_xs().font_semibold().text_color(muted).child(text);
         let title_len = self.title.read(cx).value().chars().count();
 
-        let mut languages: Vec<(String, String)> =
-            languages().iter().map(|(code, name)| (code.to_string(), name.to_string())).collect();
-        if !languages.iter().any(|(code, _)| *code == self.language) {
-            languages.push((self.language.clone(), self.language.to_uppercase()));
+        let mut languages: Vec<(SharedString, String)> =
+            languages().iter().map(|(code, name)| ((*name).into(), code.to_string())).collect();
+        if !languages.iter().any(|(_, code)| *code == self.language) {
+            languages.push((self.language.to_uppercase().into(), self.language.clone()));
         }
-        let current = languages.iter().find(|(code, _)| *code == self.language).map(|(_, n)| n.clone()).unwrap_or_default();
         let weak = cx.entity().downgrade();
-        let selected = self.language.clone();
-        let language = Button::new("twitch-language").outline().small().label(current).dropdown_caret(true).dropdown_menu(
-            move |mut menu, _, _| {
-                for (code, name) in languages.iter().cloned() {
-                    let weak = weak.clone();
-                    let checked = code == selected;
-                    menu = menu.item(PopupMenuItem::new(name).checked(checked).on_click(move |_, _, cx| {
-                        weak.update(cx, |this, cx| {
-                            this.language = code.clone();
-                            cx.notify();
-                        })
-                        .ok();
-                    }));
-                }
-                menu
-            },
-        );
+        let language = super::dropdown("twitch-language", languages, self.language.clone(), false, move |code, _, cx| {
+            weak.update(cx, |this, cx| {
+                this.language = code;
+                cx.notify();
+            })
+            .ok();
+        });
 
         let results = self.results.iter().enumerate().map(|(ix, category)| {
             let category = category.clone();

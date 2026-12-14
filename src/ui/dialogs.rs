@@ -1,7 +1,7 @@
 //! Diálogos: añadir fuente, selector de pantalla/ventana/cámara, propiedades y renombrar.
 
 use super::main_view::{Devices, MainView};
-use super::{AppIcon, palette, parse_hex_color};
+use super::{AppIcon, dropdown, palette, parse_hex_color};
 use crate::config::{
     BROWSER_FPS, BrowserSource, COUNTDOWN_MAX_SECS, ChatBackground, ChatFeed, ChatPlatforms, ChatPreset, Countdown,
     CountdownFont, CountdownFormat, CountdownState, CountdownWeight, Crop, Effects, Mask, Platform, SourceKind,
@@ -949,7 +949,8 @@ impl SourceEditor {
             Some(_) => None,
         };
         let editor = cx.entity().downgrade();
-        let font = picker("alert-font", CountdownFont::ALL.map(|v| (v.label(), v)).to_vec(), style.font, move |font, _, cx| {
+        let fonts = CountdownFont::ALL.map(|v| (v.label().into(), v)).to_vec();
+        let font = dropdown("alert-font", fonts, style.font, false, move |font, _, cx| {
             editor.update(cx, |this, cx| this.update_alerts(|style| style.font = font, cx)).ok();
         });
         let event = |id: &'static str, label: &'static str, on: bool, set: fn(&mut TwitchAlertStyle, bool)| {
@@ -1062,7 +1063,8 @@ impl SourceEditor {
             div().debug_selector(move || format!("chat-preset-{name}")).child(button)
         });
         let editor = cx.entity().downgrade();
-        let font = picker("chat-font", CountdownFont::ALL.map(|v| (v.label(), v)).to_vec(), feed.font, move |font, _, cx| {
+        let fonts = CountdownFont::ALL.map(|v| (v.label().into(), v)).to_vec();
+        let font = dropdown("chat-font", fonts, feed.font, false, move |font, _, cx| {
             editor.update(cx, |this, cx| this.update_chat(|feed| feed.font = font, cx)).ok();
         });
         let name_rgb = feed.name_rgb;
@@ -1229,23 +1231,10 @@ impl SourceEditor {
         let app: &App = cx;
         let muted = app.theme().muted_foreground;
         let editor = cx.entity().downgrade();
-        let current = fx.mask;
-        let shape = Button::new("fx-mask")
-            .outline()
-            .small()
-            .label(current.label())
-            .dropdown_caret(true)
-            .dropdown_menu(move |mut menu, _, _| {
-                for mask in Mask::ALL {
-                    let editor = editor.clone();
-                    menu = menu.item(PopupMenuItem::new(mask.label()).checked(mask == current).on_click(
-                        move |_, _, cx| {
-                            editor.update(cx, |this, cx| this.update_effects(|fx| fx.mask = mask, cx)).ok();
-                        },
-                    ));
-                }
-                menu
-            });
+        let masks = Mask::ALL.map(|v| (v.label().into(), v)).to_vec();
+        let shape = dropdown("fx-mask", masks, fx.mask, false, move |mask, _, cx| {
+            editor.update(cx, |this, cx| this.update_effects(|fx| fx.mask = mask, cx)).ok();
+        });
         let mut rows = vec![
             row(
                 tr("Forma", "Shape"),
@@ -1639,7 +1628,7 @@ impl SourceEditor {
                 countdown_picker(
                     "countdown-format",
                     editor.clone(),
-                    CountdownFormat::ALL.map(|v| (v.label(), v)).to_vec(),
+                    CountdownFormat::ALL.map(|v| (v.label().into(), v)).to_vec(),
                     style.format,
                     |c, v| c.style.format = v,
                 ),
@@ -1652,14 +1641,14 @@ impl SourceEditor {
                     .child(countdown_picker(
                         "countdown-font",
                         editor.clone(),
-                        CountdownFont::ALL.map(|v| (v.label(), v)).to_vec(),
+                        CountdownFont::ALL.map(|v| (v.label().into(), v)).to_vec(),
                         style.font,
                         |c, v| c.style.font = v,
                     ))
                     .child(countdown_picker(
                         "countdown-weight",
                         editor,
-                        CountdownWeight::ALL.map(|v| (v.label(), v)).to_vec(),
+                        CountdownWeight::ALL.map(|v| (v.label().into(), v)).to_vec(),
                         style.weight,
                         |c, v| c.style.weight = v,
                     ))
@@ -1711,11 +1700,11 @@ impl SourceEditor {
 fn countdown_picker<T: Copy + PartialEq + 'static>(
     id: &'static str,
     editor: WeakEntity<SourceEditor>,
-    options: Vec<(&'static str, T)>,
+    options: Vec<(SharedString, T)>,
     current: T,
     set: fn(&mut Countdown, T),
 ) -> AnyElement {
-    picker(id, options, current, move |value, window, cx| {
+    dropdown(id, options, current, false, move |value, window, cx| {
         editor.update(cx, |this, cx| this.update_countdown(|c| set(c, value), window, cx)).ok();
     })
 }
@@ -1729,32 +1718,6 @@ fn chat_preset_label(name: &'static str) -> &'static str {
         "Claro" => tr("Claro", "Light"),
         other => other,
     }
-}
-
-/// Desplegable para elegir un valor.
-fn picker<T: Copy + PartialEq + 'static>(
-    id: &'static str,
-    options: Vec<(&'static str, T)>,
-    current: T,
-    set: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let label = options.iter().find(|(_, v)| *v == current).map(|(l, _)| *l).unwrap_or("—");
-    let set = Rc::new(set);
-    Button::new(id)
-        .outline()
-        .small()
-        .label(label)
-        .dropdown_caret(true)
-        .dropdown_menu(move |mut menu, _, _| {
-            for (label, value) in options.iter().copied() {
-                let set = set.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(label).checked(value == current).on_click(move |_, window, cx| set(value, window, cx)),
-                );
-            }
-            menu
-        })
-        .into_any_element()
 }
 
 /// Muestra del color + campo hexadecimal (avisa si no es válido).

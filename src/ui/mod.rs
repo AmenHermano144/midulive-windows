@@ -22,9 +22,12 @@ mod ui_tests;
 
 use crate::config::{Config, Platform};
 use crate::i18n::tr;
-use gpui_kit::component::{Icon, Sizable as _, Theme, ThemeMode, TitleBar};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 use std::borrow::Cow;
+use std::rc::Rc;
 
 actions!(
     midulive,
@@ -388,6 +391,36 @@ pub fn steady(text: impl Into<SharedString>, template: &'static str) -> Div {
         // Sin alto ni pintura: sólo aporta su ancho.
         .child(div().h_0().overflow_hidden().child(template))
         .child(text.into())
+}
+
+/// Desplegable para elegir un valor de `options` (texto, valor), con `current`
+/// marcado. Deshabilitado no abre menú.
+pub fn dropdown<T: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    options: Vec<(SharedString, T)>,
+    current: T,
+    disabled: bool,
+    on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let label = options.iter().find(|(_, v)| *v == current).map(|(l, _)| l.clone()).unwrap_or_else(|| "—".into());
+    let button = Button::new(id).outline().small().label(label).dropdown_caret(true);
+    if disabled {
+        return button.disabled(true).into_any_element();
+    }
+    // El menú se rehace cada vez que se abre: sus opciones comparten el callback.
+    let on_pick = Rc::new(on_pick);
+    button
+        .dropdown_menu(move |mut menu, _, _| {
+            for (label, value) in options.iter().cloned() {
+                let on_pick = on_pick.clone();
+                let checked = value == current;
+                menu = menu.item(
+                    PopupMenuItem::new(label).checked(checked).on_click(move |_, window, cx| on_pick(value.clone(), window, cx)),
+                );
+            }
+            menu
+        })
+        .into_any_element()
 }
 
 /// "01:02:03"

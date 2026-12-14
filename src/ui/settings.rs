@@ -12,7 +12,6 @@ use crate::config::{
 use crate::engine::devices::{self, DeviceInfo};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
@@ -475,24 +474,11 @@ fn choice<T: Clone + PartialEq + 'static>(
     disabled: bool,
     apply: fn(&mut MainView, T, &mut Context<MainView>),
 ) -> AnyElement {
-    let label = options.iter().find(|(_, v)| *v == current).map(|(l, _)| l.clone()).unwrap_or_else(|| "—".into());
-    let button = Button::new(id).outline().small().label(label).dropdown_caret(true);
-    if disabled {
-        return button.disabled(true).into_any_element();
-    }
+    let options = options.into_iter().map(|(label, value)| (label.into(), value)).collect();
     let weak = main.downgrade();
-    button
-        .dropdown_menu(move |mut menu, _, _| {
-            for (label, value) in options.iter().cloned() {
-                let weak = weak.clone();
-                let checked = value == current;
-                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
-                    weak.update(cx, |m, cx| apply(m, value.clone(), cx)).ok();
-                }));
-            }
-            menu
-        })
-        .into_any_element()
+    super::dropdown(id, options, current, disabled, move |value, _, cx| {
+        weak.update(cx, |m, cx| apply(m, value, cx)).ok();
+    })
 }
 
 /// Título de un grupo de ajustes, en mayúsculas sobre su tarjeta.
@@ -933,34 +919,19 @@ impl SettingsView {
                         )
                 })
                 .when(vertical_on, |el| {
-                    let current = dest.canvas;
                     let weak = main.downgrade();
+                    let options = Canvas::ALL.map(|canvas| (canvas.label().into(), canvas)).to_vec();
                     el.child(labeled(
                         tr("Lienzo", "Canvas"),
-                        h_flex().child(
-                            Button::new(("settings-dest-canvas", ix))
-                                .outline()
-                                .small()
-                                .label(current.label())
-                                .dropdown_caret(true)
-                                .dropdown_menu(move |mut menu, _, _| {
-                                    for canvas in Canvas::ALL {
-                                        let weak = weak.clone();
-                                        menu = menu.item(PopupMenuItem::new(canvas.label()).checked(canvas == current).on_click(
-                                            move |_, _, cx| {
-                                                weak.update(cx, |m, cx| {
-                                                    if let Some(d) = m.config.destinations.iter_mut().find(|d| d.id == id) {
-                                                        d.canvas = canvas;
-                                                        m.settings_changed(cx);
-                                                    }
-                                                })
-                                                .ok();
-                                            },
-                                        ));
-                                    }
-                                    menu
-                                }),
-                        ),
+                        h_flex().child(super::dropdown(("settings-dest-canvas", ix), options, dest.canvas, false, move |canvas, _, cx| {
+                            weak.update(cx, |m, cx| {
+                                if let Some(d) = m.config.destinations.iter_mut().find(|d| d.id == id) {
+                                    d.canvas = canvas;
+                                    m.settings_changed(cx);
+                                }
+                            })
+                            .ok();
+                        })),
                         cx,
                     ))
                 })
