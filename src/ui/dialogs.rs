@@ -1,7 +1,7 @@
 //! Diálogos: añadir fuente, selector de pantalla/ventana/cámara, propiedades y renombrar.
 
 use super::main_view::{Devices, MainView};
-use super::{AppIcon, dropdown, palette, parse_hex_color};
+use super::{AppIcon, dropdown, palette, parse_hex_color, pick_path};
 use crate::config::{
     BROWSER_FPS, BrowserSource, COUNTDOWN_MAX_SECS, ChatBackground, ChatFeed, ChatPlatforms, ChatPreset, Countdown,
     CountdownFont, CountdownFormat, CountdownState, CountdownWeight, Crop, Effects, Mask, Platform, Source, SourceKind,
@@ -90,16 +90,10 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
             edit_source(m, id, window, cx);
         }
         NewSource::Image => {
-            let paths = cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: false,
-                prompt: Some(tr("Añadir imagen", "Add image").into()),
-            });
+            let path = pick_path(cx, false, tr("Añadir imagen", "Add image"));
             cx.spawn(async move |this, cx| {
-                let Ok(Ok(Some(paths))) = paths.await else { return };
-                let Some(path) = paths.into_iter().next() else { return };
-                let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(tr("Imagen", "Image").into());
+                let Some(path) = path.await else { return };
+                let name = name_from_file(&path, tr("Imagen", "Image"));
                 let kind = SourceKind::Image { path: path.to_string_lossy().to_string() };
                 this.update(cx, |m, cx| {
                     m.add_source(name, kind, cx);
@@ -109,15 +103,9 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
             .detach();
         }
         NewSource::Video => {
-            let paths = cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: false,
-                prompt: Some(tr("Añadir vídeo", "Add video").into()),
-            });
+            let path = pick_path(cx, false, tr("Añadir vídeo", "Add video"));
             cx.spawn_in(window, async move |this, cx| {
-                let Ok(Ok(Some(paths))) = paths.await else { return };
-                let Some(path) = paths.into_iter().next() else { return };
+                let Some(path) = path.await else { return };
                 this.update_in(cx, |m, window, cx| {
                     if !is_supported_video(&path) {
                         window.push_notification(
@@ -130,7 +118,7 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
                         );
                         return;
                     }
-                    let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(tr("Vídeo", "Video").into());
+                    let name = name_from_file(&path, tr("Vídeo", "Video"));
                     let kind = SourceKind::Video { path: path.to_string_lossy().to_string(), looping: true, muted: false };
                     m.add_source(name, kind, cx);
                 })
@@ -169,6 +157,11 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
             .detach();
         }
     }
+}
+
+/// Nombre de una fuente de archivo: el del archivo, sin extensión.
+fn name_from_file(path: &std::path::Path, fallback: &str) -> String {
+    path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(fallback.into())
 }
 
 /// Contenedores que AVFoundation sabe abrir.

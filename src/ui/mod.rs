@@ -27,6 +27,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 use std::borrow::Cow;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 actions!(
@@ -421,6 +422,18 @@ pub fn dropdown<T: Clone + PartialEq + 'static>(
             menu
         })
         .into_any_element()
+}
+
+/// Pide un archivo (o, con `directory`, una carpeta) con el diálogo de macOS.
+/// `None` si se cancela.
+pub fn pick_path(cx: &App, directory: bool, prompt: &'static str) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: !directory,
+        directories: directory,
+        multiple: false,
+        prompt: Some(prompt.into()),
+    });
+    async move { paths.await.ok()?.ok()??.into_iter().next() }
 }
 
 /// "01:02:03"

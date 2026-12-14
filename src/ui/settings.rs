@@ -1276,16 +1276,10 @@ impl SettingsView {
         let dir_state = self.record_dir.clone();
         let browse = Button::new("browse-dir").outline().small().label(tr("Elegir…", "Choose…")).on_click(cx.listener(
             move |_, _: &ClickEvent, window, cx| {
-                let paths = cx.prompt_for_paths(PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some(tr("Elegir carpeta", "Choose folder").into()),
-                });
+                let dir = super::pick_path(cx, true, tr("Elegir carpeta", "Choose folder"));
                 let dir_state = dir_state.clone();
                 cx.spawn_in(window, async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = paths.await else { return };
-                    let Some(dir) = paths.into_iter().next().map(|p| p.to_string_lossy().to_string()) else { return };
+                    let Some(dir) = dir.await.map(|p| p.to_string_lossy().to_string()) else { return };
                     this.update_in(cx, |this, window, cx| {
                         dir_state.update(cx, |s, cx| s.set_value(dir.clone(), window, cx));
                         this.main.update(cx, |m, cx| {
