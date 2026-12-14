@@ -1904,7 +1904,12 @@ impl Config {
         fn finite_clamp(v: f32, default: f32, min: f32, max: f32) -> f32 {
             if v.is_finite() { v.clamp(min, max) } else { default }
         }
-        fn sanitize_crop(crop: &mut Crop) {
+        fn sanitize_layout(layout: &mut Layout) {
+            layout.x = finite_clamp(layout.x, 0.0, -32768.0, 32768.0);
+            layout.y = finite_clamp(layout.y, 0.0, -32768.0, 32768.0);
+            layout.w = finite_clamp(layout.w, 64.0, 1.0, 32768.0);
+            layout.h = finite_clamp(layout.h, 64.0, 1.0, 32768.0);
+            let crop = &mut layout.crop;
             crop.left = finite_clamp(crop.left, 0.0, 0.0, 32768.0);
             crop.top = finite_clamp(crop.top, 0.0, 0.0, 32768.0);
             crop.right = finite_clamp(crop.right, 0.0, 0.0, 32768.0);
@@ -1957,38 +1962,31 @@ impl Config {
             self.destinations.insert(at, Destination::new(platform));
         }
 
+        // Destinos, escenas y fuentes comparten espacio de ids: uno nulo o repetido se renueva.
         let mut seen_ids = std::collections::HashSet::new();
+        let mut unique = |id: &mut u64| {
+            if *id == 0 || !seen_ids.insert(*id) {
+                *id = new_id();
+                seen_ids.insert(*id);
+            }
+        };
         for dest in &mut self.destinations {
-            if dest.id == 0 || !seen_ids.insert(dest.id) {
-                dest.id = new_id();
-                seen_ids.insert(dest.id);
-            }
+            unique(&mut dest.id);
         }
+        let effects = Effects::default();
         for scene in &mut self.scenes {
-            if scene.id == 0 || !seen_ids.insert(scene.id) {
-                scene.id = new_id();
-                seen_ids.insert(scene.id);
-            }
+            unique(&mut scene.id);
             for source in &mut scene.sources {
-                if source.id == 0 || !seen_ids.insert(source.id) {
-                    source.id = new_id();
-                    seen_ids.insert(source.id);
-                }
-                source.x = finite_clamp(source.x, 0.0, -32768.0, 32768.0);
-                source.y = finite_clamp(source.y, 0.0, -32768.0, 32768.0);
-                source.w = finite_clamp(source.w, 64.0, 1.0, 32768.0);
-                source.h = finite_clamp(source.h, 64.0, 1.0, 32768.0);
+                unique(&mut source.id);
+                let mut main = source.layout(Canvas::Main);
+                sanitize_layout(&mut main);
+                source.set_layout(Canvas::Main, main);
                 source.opacity = finite_clamp(source.opacity, 1.0, 0.0, 1.0);
-                sanitize_crop(&mut source.crop);
                 if let Some(v) = &mut source.vertical {
-                    v.x = finite_clamp(v.x, 0.0, -32768.0, 32768.0);
-                    v.y = finite_clamp(v.y, 0.0, -32768.0, 32768.0);
-                    v.w = finite_clamp(v.w, 64.0, 1.0, 32768.0);
-                    v.h = finite_clamp(v.h, 64.0, 1.0, 32768.0);
-                    sanitize_crop(&mut v.crop);
+                    sanitize_layout(v);
                 }
-                source.effects.radius = finite_clamp(source.effects.radius, 32.0, 0.0, 8192.0);
-                source.effects.border_width = finite_clamp(source.effects.border_width, 0.0, 0.0, 512.0);
+                source.effects.radius = finite_clamp(source.effects.radius, effects.radius, 0.0, 8192.0);
+                source.effects.border_width = finite_clamp(source.effects.border_width, effects.border_width, 0.0, 512.0);
                 match &mut source.kind {
                     SourceKind::Text { size, .. } => *size = finite_clamp(*size, 48.0, 4.0, 2000.0),
                     SourceKind::Chat(style) => style.size = finite_clamp(style.size, ChatOverlayStyle::SIZE, 8.0, 500.0),
@@ -2012,11 +2010,12 @@ impl Config {
                         style.duration_secs = style.duration_secs.clamp(*durations.start(), *durations.end());
                     }
                     SourceKind::Countdown(c) => {
+                        let default = CountdownStyle::default();
                         c.duration_secs = c.duration_secs.clamp(1, COUNTDOWN_MAX_SECS);
-                        c.style.size = finite_clamp(c.style.size, 120.0, 8.0, 2000.0);
-                        c.style.bg_opacity = finite_clamp(c.style.bg_opacity, 0.6, 0.0, 1.0);
-                        c.style.bg_radius = finite_clamp(c.style.bg_radius, 28.0, 0.0, 2000.0);
-                        c.style.bg_padding = finite_clamp(c.style.bg_padding, 36.0, 0.0, 1000.0);
+                        c.style.size = finite_clamp(c.style.size, default.size, 8.0, 2000.0);
+                        c.style.bg_opacity = finite_clamp(c.style.bg_opacity, default.bg_opacity, 0.0, 1.0);
+                        c.style.bg_radius = finite_clamp(c.style.bg_radius, default.bg_radius, 0.0, 2000.0);
+                        c.style.bg_padding = finite_clamp(c.style.bg_padding, default.bg_padding, 0.0, 1000.0);
                     }
                     _ => {}
                 }
@@ -2454,6 +2453,24 @@ mod canvas_tests {
         let vertical = source.layout(Canvas::Vertical);
         assert_eq!((vertical.x, vertical.y, vertical.w, vertical.h, vertical.visible), (10.0, 20.0, 300.0, 400.0, false));
         assert_eq!(source.name, "Cara", "el resto de cambios van a la fuente");
+    }
+
+    #[test]
+    fn normalize_repairs_both_layouts_and_ids() {
+        let mut config = Config::default();
+        let mut source = Source::new("Cámara", SourceKind::Camera { device_id: String::new() }, (1920, 1080));
+        (source.x, source.w, source.crop.left) = (f32::NAN, 0.0, -5.0);
+        let crop = Crop { top: f32::NAN, ..Crop::default() };
+        source.vertical = Some(Layout { x: 1e9, h: f32::INFINITY, crop, ..source.layout(Canvas::Main) });
+        source.id = config.scenes[0].id;
+        config.scenes[0].sources.push(source);
+        config.normalize();
+        let source = &config.scenes[0].sources[0];
+        assert_ne!(source.id, config.scenes[0].id, "id repetido");
+        let main = source.layout(Canvas::Main);
+        assert_eq!((main.x, main.w, main.crop.left), (0.0, 1.0, 0.0));
+        let vertical = source.layout(Canvas::Vertical);
+        assert_eq!((vertical.x, vertical.h, vertical.crop.top), (32768.0, 64.0, 0.0));
     }
 
     #[test]
