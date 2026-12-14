@@ -1,7 +1,7 @@
 //! Twitch en la interfaz: la sesión (entidad `Twitch`) y el bloque «Conectar
 //! con Twitch» de Ajustes → Emisión. Sus mensajes van al chat combinado.
 
-use super::accounts;
+use super::accounts::{self, on_click};
 use super::chat::{self as combined, Badge, BadgeKey, Chat, Line};
 use super::main_view::MainView;
 use super::{AppIcon, palette};
@@ -899,18 +899,9 @@ fn apply_stream_key(m: &mut MainView, key: String, enable: bool) -> bool {
 // Ajustes → Emisión: bloque «Conectar con Twitch»
 // =====================================================================
 
-pub fn status_box(color: Hsla, cx: &App) -> Div {
-    h_flex().gap_2().px_3().py_2().rounded(cx.theme().radius).bg(color.opacity(0.1))
-}
-
 pub fn settings_block(twitch: &Entity<Twitch>, main: &Entity<MainView>, cx: &App) -> AnyElement {
     let t = twitch.read(cx);
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
-    let act = |f: fn(&mut Twitch, &mut Context<Twitch>)| {
-        let twitch = twitch.clone();
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| twitch.update(cx, |t, cx| f(t, cx))
-    };
+    let muted = cx.theme().muted_foreground;
     if twitch::client_id().is_none() {
         return div()
             .text_xs()
@@ -948,15 +939,6 @@ pub fn settings_block(twitch: &Entity<Twitch>, main: &Entity<MainView>, cx: &App
                 tr("La clave de emisión se obtiene de tu cuenta.", "The stream key comes from your account."),
             )
         };
-        let show_panel = {
-            let main = main.clone();
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                main.update(cx, |m, cx| {
-                    m.config.ui.twitch_panel = true;
-                    m.settings_changed(cx);
-                })
-            }
-        };
         let badges = {
             let main = main.clone();
             h_flex()
@@ -972,78 +954,43 @@ pub fn settings_block(twitch: &Entity<Twitch>, main: &Entity<MainView>, cx: &App
                     },
                 ))
         };
-        let status = status_box(color, cx)
-            .child(div().flex_none().size(px(8.)).rounded_full().bg(color))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_sm().font_semibold().child(title))
-                    .child(div().text_xs().text_color(muted).child(detail)),
-            )
+        let status = accounts::account_row(color, title, detail, cx)
             .when(t.expired || t.missing_scopes, |el| {
                 el.child(
-                    Button::new("twitch-relogin").primary().small().label(tr("Volver a conectar", "Reconnect")).on_click(act(Twitch::begin_login)),
+                    Button::new("twitch-relogin").primary().small().label(tr("Volver a conectar", "Reconnect")).on_click(on_click(twitch, Twitch::begin_login)),
                 )
             })
             .when(!t.expired, |el| {
-                el.child(
-                    Button::new("twitch-show-panel")
-                        .ghost()
-                        .small()
-                        .icon(lucide("panel-right"))
-                        .tooltip(tr("Mostrar el panel de Twitch", "Show the Twitch panel"))
-                        .on_click(show_panel),
-                )
+                el.child(accounts::show_panel_button("twitch-show-panel", tr("Mostrar el panel de Twitch", "Show the Twitch panel"), main))
             })
-            .child(Button::new("twitch-logout").ghost().small().label(tr("Desconectar", "Disconnect")).on_click(act(Twitch::logout)));
+            .child(Button::new("twitch-logout").ghost().small().label(tr("Desconectar", "Disconnect")).on_click(on_click(twitch, Twitch::logout)));
         return v_flex().gap_2().child(status).child(badges).into_any_element();
     }
-    let connect = |label: &'static str| {
-        Button::new("twitch-login").primary().small().icon(AppIcon::LogIn.icon()).label(label).on_click(act(Twitch::begin_login))
-    };
     match &t.login {
-        Login::Idle | Login::Failed(_) => v_flex()
-            .gap_1p5()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(connect(tr("Conectar con Twitch", "Connect to Twitch")))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(tr(
-                                "Configura la clave sola y abre el chat y la información del stream. O pega la clave a mano:",
-                                "Sets up the stream key for you and opens the chat and stream info. Or paste the key manually:",
-                            )),
-                    ),
-            )
-            .when_some(
-                match &t.login {
-                    Login::Failed(error) => Some(error.clone()),
-                    _ => None,
-                },
-                |el, error| el.child(div().text_xs().text_color(palette::live()).child(error)),
-            )
-            .into_any_element(),
+        Login::Idle | Login::Failed(_) => accounts::connect_prompt(
+            Button::new("twitch-login")
+                .primary()
+                .small()
+                .icon(AppIcon::LogIn.icon())
+                .label(tr("Conectar con Twitch", "Connect to Twitch"))
+                .on_click(on_click(twitch, Twitch::begin_login)),
+            div().flex_1().min_w_0().text_xs().text_color(muted).child(tr(
+                "Configura la clave sola y abre el chat y la información del stream. O pega la clave a mano:",
+                "Sets up the stream key for you and opens the chat and stream info. Or paste the key manually:",
+            )),
+            match &t.login {
+                Login::Failed(error) => Some(error.clone()),
+                _ => None,
+            },
+        ),
         Login::Requesting => h_flex()
             .child(Button::new("twitch-login").primary().small().loading(true).label(tr("Conectando con Twitch…", "Connecting to Twitch…")).disabled(true))
             .into_any_element(),
         Login::Waiting { user_code, uri } => {
             let (code, uri) = (user_code.clone(), uri.clone());
-            v_flex()
-                .gap_2()
-                .px_3()
-                .py_2p5()
-                .rounded(theme.radius)
-                .bg(palette::accent().opacity(0.1))
-                .child(div().text_sm().child(tr(
-                    "Autoriza Midulive en la pestaña que se ha abierto en tu navegador.",
-                    "Authorize Midulive in the tab that opened in your browser.",
-                )))
+            let message =
+                tr("Autoriza Midulive en la pestaña que se ha abierto en tu navegador.", "Authorize Midulive in the tab that opened in your browser.");
+            accounts::waiting_box(message, cx)
                 .child(
                     h_flex()
                         .gap_3()
@@ -1062,16 +1009,11 @@ pub fn settings_block(twitch: &Entity<Twitch>, main: &Entity<MainView>, cx: &App
                             move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(code.clone())),
                         ))
                         .child(div().flex_1())
-                        .child(Button::new("twitch-cancel").ghost().small().label(tr("Cancelar", "Cancel")).on_click(act(Twitch::cancel_login))),
+                        .child(Button::new("twitch-cancel").ghost().small().label(tr("Cancelar", "Cancel")).on_click(on_click(twitch, Twitch::cancel_login))),
                 )
                 .into_any_element()
         }
-        Login::Finishing => status_box(palette::accent(), cx)
-            .child(div().text_sm().child(tr(
-                "Autorizado. Obteniendo tu canal y la clave de emisión…",
-                "Authorized. Getting your channel and stream key…",
-            )))
-            .into_any_element(),
+        Login::Finishing => accounts::finishing_box(cx).into_any_element(),
     }
 }
 
