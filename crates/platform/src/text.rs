@@ -9,7 +9,7 @@ use objc2_app_kit::{
     NSForegroundColorAttributeName,
 };
 use objc2_core_foundation::{CFAttributedString, CFRetained, CFString, CGPoint};
-use objc2_core_graphics::{CGColor, CGContext};
+use objc2_core_graphics::CGContext;
 use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontUIFontType, CTLine, kCTFontAttributeName, kCTForegroundColorAttributeName,
 };
@@ -17,12 +17,12 @@ use objc2_foundation::{NSArray, NSAttributedString, NSNumber, NSString};
 
 /// `text` con la fuente `font` y el color sRGB `rgb` (0xRRGGBB).
 pub fn attributed(text: &str, font: &NSFont, rgb: u32) -> Retained<NSAttributedString> {
-    let channel = |shift: u32| ((rgb >> shift) & 0xFF) as f64 / 255.0;
+    let [r, g, b] = crate::cg::rgb_components(rgb);
     objc2::rc::autoreleasepool(|_| {
         // SAFETY: claves constantes del framework con los tipos de valor que
         // documentan (NSFont y NSColor).
         unsafe {
-            let color = NSColor::colorWithSRGBRed_green_blue_alpha(channel(16), channel(8), channel(0), 1.0);
+            let color = NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0);
             let attrs = nsdict(&[(NSFontAttributeName, font), (NSForegroundColorAttributeName, &color)]);
             NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(text), Some(&attrs))
         }
@@ -77,8 +77,7 @@ pub struct Line {
 impl Line {
     /// `text` en el color sRGB `rgb` (0xRRGGBB).
     pub fn new(text: &str, font: &LineFont, rgb: u32) -> Option<Self> {
-        let channel = |shift: u32| ((rgb >> shift) & 0xFF) as f64 / 255.0;
-        let color = CGColor::new_srgb(channel(16), channel(8), channel(0), 1.0);
+        let color = crate::cg::srgb_color(rgb, 1.0);
         let attributes = dict();
         // SAFETY: claves constantes con los tipos de valor que documentan (CTFont y
         // CGColor); los punteros de salida apuntan a variables locales.

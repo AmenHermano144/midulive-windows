@@ -3,7 +3,8 @@
 use objc2_app_kit::NSBitmapImageRep;
 use objc2_core_foundation::{CFRetained, CFString, CGRect};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGBitmapContextGetBytesPerRow, CGBitmapContextGetData, CGColorSpace, CGContext, CGImage, CGPath,
+    CGBitmapContextCreate, CGBitmapContextGetBytesPerRow, CGBitmapContextGetData, CGColor, CGColorSpace, CGContext, CGImage,
+    CGPath,
 };
 use objc2_foundation::NSData;
 use std::ffi::c_void;
@@ -31,6 +32,18 @@ pub fn srgb() -> Option<CFRetained<CGColorSpace>> {
 /// Espacio sRGB lineal extendido (el de trabajo de CoreImage).
 pub fn extended_linear_srgb() -> Option<CFRetained<CGColorSpace>> {
     LINEAR_SRGB.0.clone()
+}
+
+/// Rojo, verde y azul (de 0 a 1) de un color 0xRRGGBB.
+#[inline]
+pub fn rgb_components(rgb: u32) -> [f64; 3] {
+    [16, 8, 0].map(|shift| ((rgb >> shift) & 0xFF) as f64 / 255.0)
+}
+
+/// Color sRGB 0xRRGGBB con opacidad `alpha`.
+pub fn srgb_color(rgb: u32, alpha: f64) -> CFRetained<CGColor> {
+    let [r, g, b] = rgb_components(rgb);
+    CGColor::new_srgb(r, g, b, alpha)
 }
 
 /// Contexto de mapa de bits con memoria propia (la reserva CoreGraphics).
