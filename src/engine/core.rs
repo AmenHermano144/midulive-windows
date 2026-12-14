@@ -1987,11 +1987,11 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
             enum Submitted {
                 None,
                 Program {
-                    pending: super::compositor::PendingRender,
+                    /// `None`: no se pudo enviar (cuenta como composición fallida).
+                    pending: Option<super::compositor::PendingRender>,
                     fallback_layers: Option<Vec<super::compositor::Layer>>,
                     wants_preview: bool,
                 },
-                ProgramFailed { wants_preview: bool },
                 PreviewOnly(super::compositor::PendingRender),
             }
             let mut submitted: [Submitted; 2] = [Submitted::None, Submitted::None];
@@ -2064,12 +2064,11 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
                             let enqueued = time_stage(profile, &mut program, || {
                                 submit_scene(comp, shown, from, wall_ms, Target::Program, scaled, twitch_only)
                             });
-                            submitted[i] = match enqueued {
-                                Some((pending, fallback_layers)) => {
-                                    Submitted::Program { pending, fallback_layers, wants_preview }
-                                }
-                                None => Submitted::ProgramFailed { wants_preview },
+                            let (pending, fallback_layers) = match enqueued {
+                                Some((pending, layers)) => (Some(pending), layers),
+                                None => (None, None),
                             };
+                            submitted[i] = Submitted::Program { pending, fallback_layers, wants_preview };
                         } else if wants_preview && let Some(out) = shown_output(&twitch_outputs[i], &outputs[i]) {
                             let (w, h) = preview_size[i];
                             if super::compositor::direct_preview(out, w, h) {
@@ -2112,7 +2111,8 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
                 match sub {
                     Submitted::None => {}
                     Submitted::Program { pending, fallback_layers, wants_preview } => {
-                        let completed = time_stage(profile, &mut program, || comp.complete_render(pending))
+                        let completed = pending
+                            .and_then(|pending| time_stage(profile, &mut program, || comp.complete_render(pending)))
                             .or_else(|| {
                                 fallback_layers.as_deref().and_then(|layers| {
                                     time_stage(profile, &mut program, || {
@@ -2152,17 +2152,6 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
                             }
                         }
                         if wants_preview && new_preview[i].is_none() && let Some(out) = shown_output(&twitch_outputs[i], &outputs[i]) {
-                            let (w, h) = preview_size[i];
-                            new_preview[i] = time_stage(profile, &mut preview, || comp.render_preview_from_output(out, w, h));
-                        }
-                    }
-                    Submitted::ProgramFailed { wants_preview } => {
-                        render_failures += 1;
-                        if render_failures.is_power_of_two() {
-                            log::warn!("La composición del lienzo {canvas:?} falló ({render_failures} veces)");
-                        }
-                        comp.take_twitch_layers();
-                        if wants_preview && let Some(out) = shown_output(&twitch_outputs[i], &outputs[i]) {
                             let (w, h) = preview_size[i];
                             new_preview[i] = time_stage(profile, &mut preview, || comp.render_preview_from_output(out, w, h));
                         }
