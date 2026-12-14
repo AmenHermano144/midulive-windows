@@ -195,8 +195,10 @@ impl MaskedSlot {
     }
 
     pub fn publish(&self, frame: PixelBuffer, mask: PixelBuffer) {
-        *self.pair.lock() = Some((frame, mask, next_stamp()));
+        let previous = self.pair.lock().replace((frame, mask, next_stamp()));
         self.generation.fetch_add(1, Ordering::Release);
+        // Como en `FrameSlot::publish`: devolver sus IOSurface, fuera del cerrojo.
+        drop(previous);
     }
 
     pub fn get(&self) -> Option<(PixelBuffer, PixelBuffer, u64)> {
