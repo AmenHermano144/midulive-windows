@@ -312,14 +312,7 @@ impl Engine {
                 divisor,
             });
         }
-        let mut vertical_changed = false;
-        if let Some(vsize) = sizes[ix(Canvas::Vertical)] {
-            let mut v = self.inner.vertical.lock();
-            if *v != Some(vsize) {
-                *v = Some(vsize);
-                vertical_changed = true;
-            }
-        }
+        let vertical_changed = sizes[ix(Canvas::Vertical)].is_some_and(|vsize| self.inner.set_vertical_size(Some(vsize)));
         let target = Destination { server: plan.server.clone(), key: plan.key.clone(), ..dest.clone() };
         let options = BroadcastOptions {
             // Sin `fourCcList`: cada paquete multipista lleva el FourCC de su códec.

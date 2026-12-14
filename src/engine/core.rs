@@ -432,6 +432,17 @@ impl Inner {
         drop(previous);
     }
 
+    /// Cambia el tamaño del lienzo vertical (`None`: desactivado). `true` si
+    /// cambió: quien llama decide cuándo resincronizar capturas y recomponer.
+    fn set_vertical_size(&self, size: Option<(u32, u32)>) -> bool {
+        let mut current = self.vertical.lock();
+        if *current == size {
+            return false;
+        }
+        *current = size;
+        true
+    }
+
     /// Vuelve a abrir la captura `key` conservando su hueco de frames: la fuente
     /// sigue mostrando la última imagen hasta que llegue la primera nueva. La
     /// anterior se cierra antes (en otro hilo: cerrarla bloquea un rato), por si
@@ -752,10 +763,7 @@ impl Engine {
         if vertical_live {
             return;
         }
-        let mut current = self.inner.vertical.lock();
-        if *current != size {
-            *current = size;
-            drop(current);
+        if self.inner.set_vertical_size(size) {
             self.inner.scene_version.fetch_add(1, Ordering::Release);
             self.inner.sync_captures();
         }
@@ -960,11 +968,7 @@ impl Engine {
             Canvas::Main => (video.width, video.height),
             Canvas::Vertical => {
                 let size = (config.vertical.width, config.vertical.height);
-                let mut v = self.inner.vertical.lock();
-                if *v != Some(size) {
-                    *v = Some(size);
-                    vertical_changed = true;
-                }
+                vertical_changed = self.inner.set_vertical_size(Some(size));
                 size
             }
         };
