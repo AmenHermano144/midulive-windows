@@ -47,7 +47,7 @@ use platform::text::{Line, LineFont};
 use objc2_metal::{
     MTLBlendFactor, MTLBlendOperation, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
     MTLCommandBufferStatus, MTLCompileOptions, MTLCreateSystemDefaultDevice, MTLDevice, MTLLibrary, MTLLoadAction, MTLPixelFormat,
-    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineColorAttachmentDescriptor, MTLRenderPipelineDescriptor,
     MTLRenderPipelineState, MTLResource, MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMinMagFilter,
     MTLSamplerState, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
     MTLViewport,
@@ -631,28 +631,17 @@ fn build_pipeline(
     library: &ProtocolObject<dyn MTLLibrary>,
     format: MTLPixelFormat,
 ) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let vertex = library.newFunctionWithName(ns_string!("layer_vertex"))?;
-    let fragment = library.newFunctionWithName(ns_string!("layer_fragment"))?;
-    let descriptor = MTLRenderPipelineDescriptor::new();
-    descriptor.setVertexFunction(Some(&vertex));
-    descriptor.setFragmentFunction(Some(&fragment));
-    let attachment = platform::metal::pipeline_color_attachment(&descriptor);
-    attachment.setPixelFormat(format);
-    // Mezcla "source-over" con color premultiplicado.
-    attachment.setBlendingEnabled(true);
-    attachment.setRgbBlendOperation(MTLBlendOperation::Add);
-    attachment.setAlphaBlendOperation(MTLBlendOperation::Add);
-    attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
-    attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-    attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-    attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-    match device.newRenderPipelineStateWithDescriptor_error(&descriptor) {
-        Ok(state) => Some(state),
-        Err(e) => {
-            log::warn!("Metal: no se pudo crear el pipeline: {}", e.localizedDescription());
-            None
-        }
-    }
+    let shaders = (ns_string!("layer_vertex"), ns_string!("layer_fragment"));
+    new_pipeline(device, library, shaders, format, "el pipeline", |attachment| {
+        // Mezcla "source-over" con color premultiplicado.
+        attachment.setBlendingEnabled(true);
+        attachment.setRgbBlendOperation(MTLBlendOperation::Add);
+        attachment.setAlphaBlendOperation(MTLBlendOperation::Add);
+        attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
+        attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+        attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    })
 }
 
 fn build_reduce_pipeline(
@@ -660,16 +649,33 @@ fn build_reduce_pipeline(
     library: &ProtocolObject<dyn MTLLibrary>,
     format: MTLPixelFormat,
 ) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let vertex = library.newFunctionWithName(ns_string!("box_vertex"))?;
-    let fragment = library.newFunctionWithName(ns_string!("box_fragment"))?;
+    let shaders = (ns_string!("box_vertex"), ns_string!("box_fragment"));
+    new_pipeline(device, library, shaders, format, "el pipeline de reducción", |_| {})
+}
+
+/// Pipeline de un par de shaders (vértice, fragmento) con un único color de
+/// salida en `format`; `configure` ajusta su mezcla. `what` lo nombra en el
+/// aviso si falla.
+fn new_pipeline(
+    device: &ProtocolObject<dyn MTLDevice>,
+    library: &ProtocolObject<dyn MTLLibrary>,
+    (vertex, fragment): (&NSString, &NSString),
+    format: MTLPixelFormat,
+    what: &str,
+    configure: impl FnOnce(&MTLRenderPipelineColorAttachmentDescriptor),
+) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+    let vertex = library.newFunctionWithName(vertex)?;
+    let fragment = library.newFunctionWithName(fragment)?;
     let descriptor = MTLRenderPipelineDescriptor::new();
     descriptor.setVertexFunction(Some(&vertex));
     descriptor.setFragmentFunction(Some(&fragment));
-    platform::metal::pipeline_color_attachment(&descriptor).setPixelFormat(format);
+    let attachment = platform::metal::pipeline_color_attachment(&descriptor);
+    attachment.setPixelFormat(format);
+    configure(&attachment);
     match device.newRenderPipelineStateWithDescriptor_error(&descriptor) {
         Ok(state) => Some(state),
         Err(e) => {
-            log::warn!("Metal: no se pudo crear el pipeline de reducción: {}", e.localizedDescription());
+            log::warn!("Metal: no se pudo crear {what}: {}", e.localizedDescription());
             None
         }
     }
