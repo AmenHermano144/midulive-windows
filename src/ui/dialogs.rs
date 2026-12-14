@@ -935,10 +935,7 @@ impl SourceEditor {
             editor.update(cx, |this, cx| this.update_alerts(|style| style.font = font, cx)).ok();
         });
         let event = |id: &'static str, label: &'static str, on: bool, set: fn(&mut TwitchAlertStyle, bool)| {
-            Switch::new(id).small().label(label).checked(on).on_change(cx.listener(move |this, on: &bool, _, cx| {
-                let on = *on;
-                this.update_alerts(|style| set(style, on), cx);
-            }))
+            flag(id, on, cx, move |this, on, _, cx| this.update_alerts(|style| set(style, on), cx)).label(label)
         };
         let test = Button::new("alert-test").small().outline().label(tr("Probar alerta", "Test alert")).on_click(cx.listener(
             |this, _: &ClickEvent, _, cx| {
@@ -989,12 +986,8 @@ impl SourceEditor {
             ),
             row(
                 tr("Mensaje", "Message"),
-                Switch::new("alert-message").small().label(tr("Lo que escribe al suscribirse", "What they write when subscribing")).checked(style.message).on_change(
-                    cx.listener(|this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.update_alerts(|style| style.message = on, cx);
-                    }),
-                ),
+                flag("alert-message", style.message, cx, |this, on, _, cx| this.update_alerts(|style| style.message = on, cx))
+                    .label(tr("Lo que escribe al suscribirse", "What they write when subscribing")),
                 app,
             ),
             row(tr("Duración", "Duration"), div().w(px(110.)).child(Input::new(&f.duration).suffix(unit("s"))), app),
@@ -1080,15 +1073,12 @@ impl SourceEditor {
                 v_flex()
                     .gap_2()
                     .child(
-                        Switch::new("chat-author-colors")
-                            .small()
-                            .label(tr("El color de cada autor", "Each author's color"))
-                            .checked(name_rgb.is_none())
-                            .on_change(cx.listener(|this, on: &bool, _, cx| {
-                                let color = this.chat.as_ref().and_then(|f| parse_hex_color(&f.name_rgb.read(cx).value()));
-                                let name_rgb = (!*on).then(|| color.unwrap_or(0xFFFFFF));
-                                this.update_chat(|feed| feed.name_rgb = name_rgb, cx);
-                            })),
+                        flag("chat-author-colors", name_rgb.is_none(), cx, |this, on, _, cx| {
+                            let color = this.chat.as_ref().and_then(|f| parse_hex_color(&f.name_rgb.read(cx).value()));
+                            let name_rgb = (!on).then(|| color.unwrap_or(0xFFFFFF));
+                            this.update_chat(|feed| feed.name_rgb = name_rgb, cx);
+                        })
+                        .label(tr("El color de cada autor", "Each author's color")),
                     )
                     .when(name_rgb.is_some(), |el| el.child(color_input(&f.name_rgb, app))),
                 app,
@@ -1125,18 +1115,14 @@ impl SourceEditor {
                 tr("Detalles", "Details"),
                 h_flex()
                     .gap_4()
-                    .child(Switch::new("chat-logos").small().label(tr("Logo de la plataforma", "Platform logo")).checked(feed.logos).on_change(
-                        cx.listener(|this, on: &bool, _, cx| {
-                            let on = *on;
-                            this.update_chat(|feed| feed.logos = on, cx);
-                        }),
-                    ))
-                    .child(Switch::new("chat-shadow").small().label(tr("Sombra del texto", "Text shadow")).checked(feed.shadow).on_change(
-                        cx.listener(|this, on: &bool, _, cx| {
-                            let on = *on;
-                            this.update_chat(|feed| feed.shadow = on, cx);
-                        }),
-                    )),
+                    .child(
+                        flag("chat-logos", feed.logos, cx, |this, on, _, cx| this.update_chat(|feed| feed.logos = on, cx))
+                            .label(tr("Logo de la plataforma", "Platform logo")),
+                    )
+                    .child(
+                        flag("chat-shadow", feed.shadow, cx, |this, on, _, cx| this.update_chat(|feed| feed.shadow = on, cx))
+                            .label(tr("Sombra del texto", "Text shadow")),
+                    ),
                 app,
             ),
         ]
@@ -1183,17 +1169,16 @@ impl SourceEditor {
                             .child(Input::new(&fields.size[1]).prefix(div().text_xs().child(tr("Al", "H"))))
                             .child(fps),
                     )
-                    .child(Switch::new("browser-adaptive").small()
-                        .label(tr("Reducir FPS si no hay cambios", "Reduce FPS when idle"))
-                        .checked(browser.adaptive_fps)
-                        .on_change(cx.listener(|this, on: &bool, _, cx| {
-                            let on = *on;
+                    .child(
+                        flag("browser-adaptive", browser.adaptive_fps, cx, |this, on, _, cx| {
                             this.change(cx, |source| {
                                 let SourceKind::Browser(b) = &mut source.kind else { return false };
                                 b.adaptive_fps = on;
                                 true
-                            });
-                        })))
+                            })
+                        })
+                        .label(tr("Reducir FPS si no hay cambios", "Reduce FPS when idle")),
+                    )
                     .child(div().text_xs().text_color(muted).child(
                         tr(
                             "Sólo se carga mientras la fuente se ve y sólo se captura si hay preview o emisión. Intro aplica los cambios.",
@@ -1233,12 +1218,8 @@ impl SourceEditor {
             ),
             row(
                 tr("Sombra", "Shadow"),
-                Switch::new("fx-shadow").small().label(tr("Sombra suave debajo", "Soft shadow underneath")).checked(fx.shadow).on_change(cx.listener(
-                    |this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.update_effects(|fx| fx.shadow = on, cx);
-                    },
-                )),
+                flag("fx-shadow", fx.shadow, cx, |this, on, _, cx| this.update_effects(|fx| fx.shadow = on, cx))
+                    .label(tr("Sombra suave debajo", "Soft shadow underneath")),
                 app,
             ),
         ];
@@ -1251,25 +1232,17 @@ impl SourceEditor {
                         h_flex()
                             .gap_4()
                             .child(
-                                Switch::new("fx-remove-bg")
-                                    .small()
-                                    .label(tr("Quitar el fondo (sin croma)", "Remove background (no chroma key)"))
-                                    .checked(fx.remove_background)
-                                    .on_change(cx.listener(|this, on: &bool, _, cx| {
-                                        let on = *on;
-                                        this.update_effects(|fx| fx.remove_background = on, cx);
-                                    })),
+                                flag("fx-remove-bg", fx.remove_background, cx, |this, on, _, cx| {
+                                    this.update_effects(|fx| fx.remove_background = on, cx)
+                                })
+                                .label(tr("Quitar el fondo (sin croma)", "Remove background (no chroma key)")),
                             )
                             .child(
-                                Switch::new("fx-fast-cutout")
-                                    .small()
-                                    .label(tr("Recorte rápido", "Fast cutout"))
-                                    .checked(fx.fast_cutout)
-                                    .disabled(!fx.remove_background)
-                                    .on_change(cx.listener(|this, on: &bool, _, cx| {
-                                        let on = *on;
-                                        this.update_effects(|fx| fx.fast_cutout = on, cx);
-                                    })),
+                                flag("fx-fast-cutout", fx.fast_cutout, cx, |this, on, _, cx| {
+                                    this.update_effects(|fx| fx.fast_cutout = on, cx)
+                                })
+                                .label(tr("Recorte rápido", "Fast cutout"))
+                                .disabled(!fx.remove_background),
                             ),
                     )
                     .child(div().text_xs().text_color(muted).child(
@@ -1443,11 +1416,8 @@ impl SourceEditor {
                 }
                 menu
             });
-        let cursor = Switch::new("screen-cursor")
-            .small()
-            .label(tr("Mostrar cursor", "Show cursor"))
-            .checked(cursor)
-            .on_change(cx.listener(|this, on: &bool, _, cx| this.set_cursor(*on, cx)));
+        let cursor =
+            flag("screen-cursor", cursor, cx, |this, on, _, cx| this.set_cursor(on, cx)).label(tr("Mostrar cursor", "Show cursor"));
         row(
             "Monitor",
             v_flex()
@@ -1568,24 +1538,16 @@ impl SourceEditor {
                 v_flex()
                     .gap_2()
                     .child(
-                        Switch::new("countdown-auto-start")
-                            .small()
-                            .label(tr("Iniciar automáticamente al mostrar", "Start automatically when shown"))
-                            .checked(c.auto_start)
-                            .on_change(cx.listener(|this, on: &bool, window, cx| {
-                                let on = *on;
-                                this.update_countdown(move |c| c.auto_start = on, window, cx);
-                            })),
+                        flag("countdown-auto-start", c.auto_start, cx, |this, on, window, cx| {
+                            this.update_countdown(move |c| c.auto_start = on, window, cx)
+                        })
+                        .label(tr("Iniciar automáticamente al mostrar", "Start automatically when shown")),
                     )
                     .child(
-                        Switch::new("countdown-auto-reset")
-                            .small()
-                            .label(tr("Reiniciar automáticamente al mostrar", "Reset automatically when shown"))
-                            .checked(c.auto_reset)
-                            .on_change(cx.listener(|this, on: &bool, window, cx| {
-                                let on = *on;
-                                this.update_countdown(move |c| c.auto_reset = on, window, cx);
-                            })),
+                        flag("countdown-auto-reset", c.auto_reset, cx, |this, on, window, cx| {
+                            this.update_countdown(move |c| c.auto_reset = on, window, cx)
+                        })
+                        .label(tr("Reiniciar automáticamente al mostrar", "Reset automatically when shown")),
                     ),
                 app,
             ),
@@ -1631,12 +1593,9 @@ impl SourceEditor {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(Switch::new("countdown-bg").small().checked(style.background).on_change(cx.listener(
-                                |this, on: &bool, window, cx| {
-                                    let on = *on;
-                                    this.update_countdown(move |c| c.style.background = on, window, cx);
-                                },
-                            )))
+                            .child(flag("countdown-bg", style.background, cx, |this, on, window, cx| {
+                                this.update_countdown(move |c| c.style.background = on, window, cx)
+                            }))
                             .child(div().text_xs().text_color(muted).child(if style.background {
                                 tr("Caja redondeada detrás del texto", "Rounded box behind the text")
                             } else {
@@ -1675,6 +1634,17 @@ fn countdown_picker<T: Copy + PartialEq + 'static>(
     dropdown(id, options, current, false, move |value, window, cx| {
         editor.update(cx, |this, cx| this.update_countdown(|c| set(c, value), window, cx)).ok();
     })
+}
+
+/// Interruptor pequeño del editor; `set` recibe el valor nuevo. La etiqueta,
+/// si lleva, la pone quien lo usa.
+fn flag(
+    id: &'static str,
+    checked: bool,
+    cx: &Context<SourceEditor>,
+    set: impl Fn(&mut SourceEditor, bool, &mut Window, &mut Context<SourceEditor>) + 'static,
+) -> Switch {
+    Switch::new(id).small().checked(checked).on_change(cx.listener(move |this, on: &bool, window, cx| set(this, *on, window, cx)))
 }
 
 /// Nombre visible de un estilo de `ChatFeed::PRESETS` (el original, en
@@ -1790,18 +1760,14 @@ impl Render for SourceEditor {
                     tr("Reproducción", "Playback"),
                     h_flex()
                         .gap_4()
-                        .child(Switch::new("video-loop").small().label(tr("Repetir en bucle", "Loop")).checked(looping).on_change(
-                            cx.listener(move |this, on: &bool, _, cx| {
-                                let on = *on;
-                                this.update_video(cx, |looping, _| *looping = on);
-                            }),
-                        ))
-                        .child(Switch::new("video-mute").small().label(tr("Silenciar audio", "Mute audio")).checked(muted).on_change(
-                            cx.listener(move |this, on: &bool, _, cx| {
-                                let on = *on;
-                                this.update_video(cx, |_, muted| *muted = on);
-                            }),
-                        )),
+                        .child(
+                            flag("video-loop", looping, cx, |this, on, _, cx| this.update_video(cx, |looping, _| *looping = on))
+                                .label(tr("Repetir en bucle", "Loop")),
+                        )
+                        .child(
+                            flag("video-mute", muted, cx, |this, on, _, cx| this.update_video(cx, |_, muted| *muted = on))
+                                .label(tr("Silenciar audio", "Mute audio")),
+                        ),
                     app,
                 ))
             })
