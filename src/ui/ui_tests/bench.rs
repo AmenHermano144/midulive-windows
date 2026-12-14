@@ -46,12 +46,7 @@ fn ui_frame_costs(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, config);
     let main = shell.read_with(cx, |s, _| s.main().clone());
     let meters = shell.read_with(cx, |s, _| s.dock_meters());
-    let draw = |cx: &mut TestAppContext| {
-        cx.update_window(handle, |_, window, cx| {
-            let _ = window.draw(cx);
-        })
-        .unwrap()
-    };
+    let draw = super::drawer(handle);
     // `BENCH_N` y `BENCH_ONLY` (prefijo de la etiqueta) permiten perfilar un caso con `sample`.
     let n: u32 = std::env::var("BENCH_N").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
     let only = std::env::var("BENCH_ONLY").ok();

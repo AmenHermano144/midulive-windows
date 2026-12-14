@@ -2,8 +2,8 @@
 
 use super::{frame, open, test_config};
 use crate::config::{MouseAction, MouseBinding, SourceKind};
-use crate::ui::main_view::Shell;
-use gpui_kit::{AppContext as _, Bounds, TestAppContext, WindowBounds, WindowOptions, px, size};
+use crate::ui::test_support;
+use gpui_kit::{AppContext as _, TestAppContext, px, size};
 
 #[gpui_kit::test]
 fn undo_and_redo_canvas_scene_and_source_edits(cx: &mut TestAppContext) {
@@ -92,19 +92,9 @@ fn copy_and_paste_sources_and_scenes(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn dock_columns_resize_and_are_remembered(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-    });
     let mut config = test_config();
     config.ui.dock_columns = vec![260., 300., 300., 300., 220.];
-    let (handle, shell) = cx
-        .update(|cx| {
-            let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
-            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
-            gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(config, window, cx)))
-        })
-        .expect("open window");
+    let (handle, shell) = test_support::open_shell(cx, config, Some(size(px(1320.), px(860.))));
     for _ in 0..2 {
         cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
     }

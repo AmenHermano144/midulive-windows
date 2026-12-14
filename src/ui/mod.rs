@@ -18,6 +18,8 @@ mod youtube;
 #[cfg(test)]
 mod mouse_tests;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod ui_tests;
 
 use crate::config::{Config, Platform};

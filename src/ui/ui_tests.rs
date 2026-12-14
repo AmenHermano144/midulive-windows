@@ -1,29 +1,18 @@
 //! Pruebas de integración de la UI en ventana headless.
 
 use super::main_view::{BOTTOM, LEFT, MainView, RIGHT, Shell, TOP, drag_crop};
+use super::test_support::{self, drawer, frame};
 use super::{dialogs, gpu, settings};
 use crate::config::{Canvas, Config, Crop, MIN_VISIBLE, Platform, SourceKind};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 
 mod canvases;
 mod editing;
 mod bench;
 
-/// Fuerza layout, prepaint y paint de un frame completo (detecta pánicos de render).
-fn frame(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
-    window.refresh();
-    let _ = window.draw(cx);
-}
-
 fn test_config() -> Config {
-    // Perfil aislado: nunca toca la configuración real ni abre dispositivos.
-    let dir = std::env::temp_dir().join(format!("midulive-ui-test-{}", std::process::id()));
-    crate::config::use_test_dir(dir);
-    let mut config = Config::default();
-    config.audio.mic_enabled = false;
-    config.audio.system_enabled = false;
-    config
+    test_support::test_config("ui-test")
 }
 
 pub(super) fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
@@ -32,18 +21,9 @@ pub(super) fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView
     (handle, main)
 }
 
+/// Como `test_support::open_shell`, con el primer frame ya pintado.
 fn open_shell(cx: &mut TestAppContext, config: Config) -> (AnyWindowHandle, Entity<Shell>) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-    });
-    let (handle, shell) = cx
-        .update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Shell::new(config, window, cx))
-            })
-        })
-        .expect("open window");
+    let (handle, shell) = test_support::open_shell(cx, config, None);
     cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
     (handle, shell)
 }
@@ -103,12 +83,7 @@ fn dock_repaints_only_what_changes(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, test_config());
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
     // Sin `refresh`: un frame normal reutiliza lo que no está sucio.
-    let draw = |cx: &mut TestAppContext| {
-        cx.update_window(handle, |_, window, cx| {
-            let _ = window.draw(cx);
-        })
-        .unwrap()
-    };
+    let draw = drawer(handle);
     let renders = |cx: &mut TestAppContext| shell.read_with(cx, |shell, cx| shell.dock_renders(cx));
     draw(cx);
     draw(cx);
@@ -150,12 +125,7 @@ fn live_tick_only_rebuilds_the_live_stats(cx: &mut TestAppContext) {
     dest.enabled = true;
     let (handle, shell) = open_shell(cx, config);
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
-    let draw = |cx: &mut TestAppContext| {
-        cx.update_window(handle, |_, window, cx| {
-            let _ = window.draw(cx);
-        })
-        .unwrap()
-    };
+    let draw = drawer(handle);
     main.update(cx, |m, cx| {
         m.engine.start_stream(&m.config).unwrap();
         m.tick(cx);
@@ -188,12 +158,7 @@ fn live_tick_only_rebuilds_the_live_stats(cx: &mut TestAppContext) {
 fn dragging_in_the_preview_only_rebuilds_the_preview(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, test_config());
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
-    let draw = |cx: &mut TestAppContext| {
-        cx.update_window(handle, |_, window, cx| {
-            let _ = window.draw(cx);
-        })
-        .unwrap()
-    };
+    let draw = drawer(handle);
     let id = main.update(cx, |m, cx| {
         let id = m.add_source("Color".into(), SourceKind::Color { rgb: 0x112233 }, cx);
         m.fit_to_canvas(id, cx);
@@ -229,12 +194,7 @@ fn dragging_in_the_preview_only_rebuilds_the_preview(cx: &mut TestAppContext) {
 fn settings_body_is_not_rebuilt_by_preview_frames(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, test_config());
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
-    let draw = |cx: &mut TestAppContext| {
-        cx.update_window(handle, |_, window, cx| {
-            let _ = window.draw(cx);
-        })
-        .unwrap()
-    };
+    let draw = drawer(handle);
     cx.update_window(handle, |_, window, cx| main.update(cx, |m, cx| settings::open_tab(m, 1, window, cx)))
         .unwrap();
     draw(cx);
@@ -261,12 +221,7 @@ fn variable_height_dialogs_are_not_rebuilt_by_preview_frames(cx: &mut TestAppCon
     let (handle, shell) = open_shell(cx, test_config());
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
     let id = main.update(cx, |m, cx| m.add_source("Texto".into(), SourceKind::Text { text: "Hola".into(), size: 48., rgb: 0xFFFFFF }, cx));
-    let draw = |cx: &mut TestAppContext| {
-        cx.update_window(handle, |_, window, cx| {
-            let _ = window.draw(cx);
-        })
-        .unwrap()
-    };
+    let draw = drawer(handle);
     let open_editor = |cx: &mut TestAppContext| {
         cx.update_window(handle, |_, window, cx| main.update(cx, |m, cx| dialogs::edit_source(m, id, window, cx))).unwrap()
     };

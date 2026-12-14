@@ -1,19 +1,15 @@
 //! Interacción real con el ratón: los eventos pasan por el hit-testing y el
 //! despacho de GPUI, igual que en la app, sobre una ventana headless.
 
-use super::main_view::{HOLD_TO_TOGGLE, Shell};
+use super::main_view::HOLD_TO_TOGGLE;
+use super::test_support::{frame, local_dest, open_shell, test_config};
 use crate::config::{Canvas, Config, Source, SourceKind};
 use gpui_kit::{
-    AppContext as _, Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
-    WindowBounds, WindowOptions, point, px, size,
+    AppContext as _, Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size,
 };
 
 fn config_with_box() -> (Config, u64) {
-    let dir = std::env::temp_dir().join(format!("midulive-mouse-test-{}", std::process::id()));
-    crate::config::use_test_dir(dir);
-    let mut config = Config::default();
-    config.audio.mic_enabled = false;
-    config.audio.system_enabled = false;
+    let mut config = test_config("mouse-test");
     let canvas = (config.video.width, config.video.height);
     let mut source = Source::new("Caja", SourceKind::Color { rgb: 0xFF0000 }, canvas);
     (source.x, source.y, source.w, source.h) = (200., 200., 480., 270.);
@@ -30,30 +26,13 @@ fn on_screen(rect: Bounds<Pixels>, canvas: (u32, u32), x: f32, y: f32) -> gpui_k
 
 #[gpui_kit::test]
 fn dragging_in_the_preview_selects_moves_and_resizes(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-    });
     let (config, id) = config_with_box();
     let canvas = (config.video.width, config.video.height);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(1320.), px(860.)),
-        })),
-        ..WindowOptions::default()
-    };
-    let (handle, shell) = cx
-        .update(|cx| gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(config, window, cx))))
-        .expect("open window");
+    let (handle, shell) = open_shell(cx, config, Some(size(px(1320.), px(860.))));
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
     // Dos frames: el primero registra la geometría del preview.
     for _ in 0..2 {
-        cx.update_window(handle, |_, window, cx| {
-            window.refresh();
-            let _ = window.draw(cx);
-        })
-        .unwrap();
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
     }
     let rect = shell.read_with(cx, |shell, cx| shell.preview_video_rect(cx)).expect("preview laid out");
     assert!(f32::from(rect.size.width) > 300., "el preview debe tener tamaño útil: {rect:?}");
@@ -105,34 +84,15 @@ fn dragging_in_the_preview_selects_moves_and_resizes(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn stream_shortcut_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {
-    use crate::config::{Destination, Platform};
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-        cx.bind_keys([gpui_kit::KeyBinding::new("cmd-shift-s", super::ToggleStream, None)]);
-    });
     let (mut config, _) = config_with_box();
     config.video.width = 640;
     config.video.height = 360;
     // Destino local sin servidor: basta para comprobar que la emisión arranca y se detiene.
-    let mut dest = Destination::new(Platform::Custom);
-    dest.server = "rtmp://127.0.0.1:9/live".into();
-    dest.key = "prueba".into();
-    dest.enabled = true;
-    config.destinations = vec![dest];
-    let (handle, shell) = cx
-        .update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Shell::new(config, window, cx))
-            })
-        })
-        .expect("open window");
+    config.destinations = vec![local_dest()];
+    let (handle, shell) = open_shell(cx, config, None);
+    cx.update(|cx| cx.bind_keys([gpui_kit::KeyBinding::new("cmd-shift-s", super::ToggleStream, None)]));
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
-    cx.update_window(handle, |_, window, cx| {
-        window.refresh();
-        let _ = window.draw(cx);
-    })
-    .unwrap();
+    cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
 
     let mut cx = VisualTestContext::from_window(handle, cx);
     cx.simulate_keystrokes("cmd-shift-s");
@@ -145,48 +105,17 @@ fn stream_shortcut_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
 fn holding_the_stream_button_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {
-    use crate::config::{Destination, Platform};
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-    });
     let (mut config, _) = config_with_box();
     config.video.width = 640;
     config.video.height = 360;
-    let mut dest = Destination::new(Platform::Custom);
-    dest.server = "rtmp://127.0.0.1:9/live".into();
-    dest.key = "prueba".into();
-    dest.enabled = true;
-    config.destinations = vec![dest];
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(1320.), px(860.)),
-        })),
-        ..WindowOptions::default()
-    };
-    let (handle, shell) = cx
-        .update(|cx| gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(config, window, cx))))
-        .expect("open window");
+    config.destinations = vec![local_dest()];
+    let (handle, shell) = open_shell(cx, config, Some(size(px(1320.), px(860.))));
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
-    let draw = |cx: &mut TestAppContext| {
-        cx.update_window(handle, |_, window, cx| {
-            window.refresh();
-            let _ = window.draw(cx);
-        })
-        .unwrap();
-    };
-    draw(cx);
+    cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
 
     let mut cx = VisualTestContext::from_window(handle, cx);
     let button = cx.debug_bounds("toggle-stream").expect("el botón «Iniciar transmisión» está en pantalla");
     assert!(f32::from(button.size.width) > 100. && f32::from(button.size.height) > 24., "{button:?}");
-    let redraw = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            window.refresh();
-            let _ = window.draw(cx);
-        })
-    };
     // Mantiene pulsado `held` y suelta.
     let hold = |cx: &mut VisualTestContext, at, held| {
         cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
@@ -205,7 +134,7 @@ fn holding_the_stream_button_starts_and_stops_the_broadcast(cx: &mut TestAppCont
     main.read_with(&cx, |m, _| assert!(m.engine.is_streaming(), "mantener pulsado inicia la transmisión"));
 
     // El botón pasa a «Detener transmisión» en el mismo sitio: tampoco basta un clic.
-    redraw(&mut cx);
+    cx.update(|window, cx| frame(window, cx));
     let button = cx.debug_bounds("toggle-stream").expect("el botón sigue en pantalla");
     cx.simulate_click(button.center(), Modifiers::default());
     main.read_with(&cx, |m, _| assert!(m.engine.is_streaming(), "un clic no detiene la transmisión"));
@@ -220,24 +149,11 @@ fn holding_the_stream_button_starts_and_stops_the_broadcast(cx: &mut TestAppCont
 #[gpui_kit::test]
 #[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
 fn a_reused_dock_column_keeps_its_clicks(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-    });
     let (mut config, _) = config_with_box();
     config.audio.mic_device = Some("AppleUSBAudioEngine:Acme:Micro de prueba:0000:1".into());
     let menu_space = 32. * (crate::engine::devices::list_microphones().len() + 2) as f32;
     config.ui.dock_height = 268. + menu_space;
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(1320.), px(860. + menu_space)),
-        })),
-        ..WindowOptions::default()
-    };
-    let (handle, shell) = cx
-        .update(|cx| gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(config, window, cx))))
-        .expect("open window");
+    let (handle, shell) = open_shell(cx, config, Some(size(px(1320.), px(860. + menu_space))));
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
     let mut cx = VisualTestContext::from_window(handle, cx);
     // Sin `refresh`: los frames normales reutilizan lo que no está sucio.
@@ -270,10 +186,6 @@ fn a_reused_dock_column_keeps_its_clicks(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[cfg_attr(not(debug_assertions), ignore = "los selectores de depuración sólo existen en debug")]
 fn choosing_the_microphone_from_the_mixer(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-    });
     // Micro desactivado (no se abre ningún dispositivo) y elegido uno que no está conectado.
     let (mut config, _) = config_with_box();
     config.audio.mic_device = Some("AppleUSBAudioEngine:Acme:Micro de prueba:0000:1".into());
@@ -281,24 +193,10 @@ fn choosing_the_microphone_from_the_mixer(cx: &mut TestAppContext) {
     // también en equipos con varios micrófonos físicos o virtuales.
     let menu_space = 32. * (crate::engine::devices::list_microphones().len() + 2) as f32;
     config.ui.dock_height = 268. + menu_space;
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(1320.), px(860. + menu_space)),
-        })),
-        ..WindowOptions::default()
-    };
-    let (handle, shell) = cx
-        .update(|cx| gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(config, window, cx))))
-        .expect("open window");
+    let (handle, shell) = open_shell(cx, config, Some(size(px(1320.), px(860. + menu_space))));
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
     let mut cx = VisualTestContext::from_window(handle, cx);
-    let draw = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            window.refresh();
-            let _ = window.draw(cx);
-        })
-    };
+    let draw = |cx: &mut VisualTestContext| cx.update(|window, cx| frame(window, cx));
     draw(&mut cx);
     draw(&mut cx);
     let button = cx.debug_bounds("mixer-mic-device").expect("selector de micrófono en el mezclador");
@@ -314,29 +212,11 @@ fn choosing_the_microphone_from_the_mixer(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn dragging_the_dock_edge_changes_its_height(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-    });
     let (config, _) = config_with_box();
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(1320.), px(860.)),
-        })),
-        ..WindowOptions::default()
-    };
-    let (handle, shell) = cx
-        .update(|cx| gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(config, window, cx))))
-        .expect("open window");
+    let (handle, shell) = open_shell(cx, config, Some(size(px(1320.), px(860.))));
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
     let mut cx = VisualTestContext::from_window(handle, cx);
-    let draw = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            window.refresh();
-            let _ = window.draw(cx);
-        })
-    };
+    let draw = |cx: &mut VisualTestContext| cx.update(|window, cx| frame(window, cx));
     let height = |cx: &mut VisualTestContext| main.read_with(cx, |m, _| m.config.ui.dock_height);
     draw(&mut cx);
     let window_h = cx.update(|window, _| f32::from(window.viewport_size().height));
@@ -378,29 +258,12 @@ fn dragging_the_dock_edge_changes_its_height(cx: &mut TestAppContext) {
 /// y un clic en cualquiera de ellos lo convierte en el que se edita.
 #[gpui_kit::test]
 fn clicking_a_canvas_in_the_preview_edits_it(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_reduce_motion(true);
-    });
     let (mut config, _) = config_with_box();
     config.vertical.enabled = true;
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(0.), px(0.)),
-            size: size(px(1320.), px(860.)),
-        })),
-        ..WindowOptions::default()
-    };
-    let (handle, shell) = cx
-        .update(|cx| gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(config, window, cx))))
-        .expect("open window");
+    let (handle, shell) = open_shell(cx, config, Some(size(px(1320.), px(860.))));
     let main = shell.read_with(cx, |shell, _| shell.main().clone());
     for _ in 0..2 {
-        cx.update_window(handle, |_, window, cx| {
-            window.refresh();
-            let _ = window.draw(cx);
-        })
-        .unwrap();
+        cx.update_window(handle, |_, window, cx| frame(window, cx)).unwrap();
     }
     let rect = |canvas| shell.read_with(cx, |shell, cx| shell.preview_canvas_rect(canvas, cx)).expect("lienzo visible");
     let (horizontal, vertical) = (rect(Canvas::Main), rect(Canvas::Vertical));
