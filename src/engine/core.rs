@@ -287,6 +287,30 @@ pub struct Stats {
     pub enhanced: Option<EnhancedState>,
 }
 
+impl Stats {
+    /// Cuenta los frames fallidos de un codificador y lo añade a la lista.
+    /// Los codificados se cuentan aparte: cada sesión los suma a su manera.
+    fn add_encoder(&mut self, canvas: Canvas, kind: EncoderKind, encoder: &VideoEncoder, detail: Option<String>) {
+        self.frames_failed += encoder.frames_failed();
+        self.encoders.push(EncoderStatus { canvas, kind, hardware: encoder.hardware(), detail });
+    }
+
+    /// Estado y bitrate de cada destino de un reparto.
+    fn add_destinations(&mut self, broadcaster: &Broadcaster) {
+        for status in broadcaster.statuses() {
+            let kbps = status.kbps.load(Ordering::Relaxed);
+            self.total_kbps += kbps;
+            self.dests.push(DestStats {
+                id: status.id,
+                state: Some(status.state()),
+                kbps,
+                dropped_frames: status.dropped_frames.load(Ordering::Relaxed),
+                total_frames: status.total_frames.load(Ordering::Relaxed),
+            });
+        }
+    }
+}
+
 /// Estado de la imagen de una fuente antes de emitir.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameHealth {
@@ -1384,30 +1408,14 @@ impl Engine {
             for (canvas, pipeline) in Canvas::ALL.into_iter().zip(&session.pipelines) {
                 let Some(pipeline) = pipeline else { continue };
                 stats.frames_encoded += pipeline.encoder.frames_encoded();
-                stats.frames_failed += pipeline.encoder.frames_failed();
-                stats.encoders.push(EncoderStatus {
-                    canvas,
-                    kind: pipeline.kind,
-                    hardware: pipeline.encoder.hardware(),
-                    detail: None,
-                });
+                stats.add_encoder(canvas, pipeline.kind, &pipeline.encoder, None);
                 stats.bitrates.push(CanvasBitrate {
                     canvas,
                     current: pipeline.encoder.bitrate_kbps(),
                     target: pipeline.info.video_kbps,
                 });
                 if let Some(b) = pipeline.hub.broadcaster.read().as_ref() {
-                    for status in b.statuses() {
-                        let kbps = status.kbps.load(Ordering::Relaxed);
-                        stats.total_kbps += kbps;
-                        stats.dests.push(DestStats {
-                            id: status.id,
-                            state: Some(status.state()),
-                            kbps,
-                            dropped_frames: status.dropped_frames.load(Ordering::Relaxed),
-                            total_frames: status.total_frames.load(Ordering::Relaxed),
-                        });
-                    }
+                    stats.add_destinations(b);
                 }
                 if let Some(r) = pipeline.hub.recorder.read().as_ref() {
                     stats.record_bytes = r.bytes.load(Ordering::Relaxed);
@@ -1417,13 +1425,7 @@ impl Engine {
                 if session.pipelines[0].is_none() {
                     stats.frames_encoded += recording.encoder.frames_encoded();
                 }
-                stats.frames_failed += recording.encoder.frames_failed();
-                stats.encoders.push(EncoderStatus {
-                    canvas: Canvas::Main,
-                    kind: recording.kind,
-                    hardware: recording.encoder.hardware(),
-                    detail: Some(tr("Grabación", "Recording").into()),
-                });
+                stats.add_encoder(Canvas::Main, recording.kind, &recording.encoder, Some(tr("Grabación", "Recording").into()));
                 if let Some(r) = recording.hub.recorder.read().as_ref() {
                     stats.record_bytes = r.bytes.load(Ordering::Relaxed);
                 }

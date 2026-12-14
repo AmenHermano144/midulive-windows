@@ -8,7 +8,6 @@ use super::{Engine, Governor, Hub, Session, ix};
 use crate::config::{Canvas, Config, Destination, EncoderKind, RateControl};
 use crate::engine::enhanced::{self, CanvasInfo, EnhancedState, Interleaver, Plan};
 use crate::engine::flv::{self, StreamInfo};
-use crate::engine::gpu::EncoderStatus;
 use crate::engine::output::{BroadcastOptions, Broadcaster, DestState};
 use crate::engine::video_encoder::{KeyframeClock, KeyframeRequester, VideoEncoder, VideoEncoderConfig};
 use crate::engine::{DestStats, Stats};
@@ -406,26 +405,10 @@ impl Engine {
     pub(super) fn enhanced_stats(&self, session: Option<&Session>, stats: &mut Stats) {
         if let Some(e) = session.and_then(|s| s.enhanced.as_ref()) {
             for t in &e.tracks {
-                stats.frames_failed += t.encoder.frames_failed();
-                stats.encoders.push(EncoderStatus {
-                    canvas: t.canvas,
-                    kind: t.kind,
-                    hardware: t.encoder.hardware(),
-                    detail: Some(format!("Twitch {}×{}", t.width, t.height)),
-                });
+                stats.add_encoder(t.canvas, t.kind, &t.encoder, Some(format!("Twitch {}×{}", t.width, t.height)));
             }
             if let Some(b) = e.hub.broadcaster.read().as_ref() {
-                for status in b.statuses() {
-                    let kbps = status.kbps.load(Ordering::Relaxed);
-                    stats.total_kbps += kbps;
-                    stats.dests.push(DestStats {
-                        id: status.id,
-                        state: Some(status.state()),
-                        kbps,
-                        dropped_frames: status.dropped_frames.load(Ordering::Relaxed),
-                        total_frames: status.total_frames.load(Ordering::Relaxed),
-                    });
-                }
+                stats.add_destinations(b);
             }
         }
         if let Some(id) = *self.inner.enhanced.pending.lock() {
