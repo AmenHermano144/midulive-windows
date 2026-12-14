@@ -3414,19 +3414,13 @@ impl Dock {
         let segments = meters::segments(db);
         let last = segments.len().saturating_sub(1);
         h_flex().size_full().children(segments.into_iter().enumerate().map(|(i, (width, from, to))| {
-            let (from, to) = (from.opacity(alpha), to.opacity(alpha));
-            let fill: Background = if from == to {
-                from.into()
-            } else {
-                linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.))
-            };
             div()
                 .h_full()
                 .w(relative(width))
                 .flex_none()
                 .when(i == 0, |d| d.rounded_l_full())
                 .when(i == last, |d| d.rounded_r_full())
-                .bg(fill)
+                .bg(meters::segment_fill(from.opacity(alpha), to.opacity(alpha)))
         }))
     }
 
@@ -4251,13 +4245,8 @@ fn paint_meter_levels(window: &mut Window, slots: &[Option<(Bounds<Pixels>, Boun
             let mut x = track.origin.x;
             for (i, (fraction, from, to)) in segments.into_iter().enumerate() {
                 let w = px(width * fraction);
-                let background: Background = if from == to {
-                    from.into()
-                } else {
-                    linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.))
-                };
                 let bounds = Bounds { origin: point(x, track.origin.y), size: size(w, track.size.height) };
-                window.paint_quad(quad(bounds, background, i == 0, i == last));
+                window.paint_quad(quad(bounds, meters::segment_fill(from, to), i == 0, i == last));
                 x += w;
             }
         });

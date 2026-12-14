@@ -106,6 +106,13 @@ pub fn segments(db: f32) -> ArrayVec<(f32, Hsla, Hsla), 4> {
     out
 }
 
+/// Relleno de un tramo de `segments`: liso si no cambia de color, degradado si
+/// cambia. Lo usan la escala tenue de la pista y el nivel pintado encima, que
+/// deben coincidir.
+pub fn segment_fill(from: Hsla, to: Hsla) -> Background {
+    if from == to { from.into() } else { linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)) }
+}
+
 /// Siguiente lectura del temporizador tras la de `last`: con frames del preview
 /// recientes, un poco más tarde, para que la lectura vaya con el siguiente frame.
 fn next_due(last: Instant, last_preview: Option<Instant>, interval: Duration, now: Instant) -> Instant {
