@@ -820,11 +820,11 @@ pub(super) mod tests {
         workers.wait();
     }
 
-    /// Si Twitch no da configuración, Twitch emite como cualquier otro destino.
-    #[test]
-    fn fallback_to_regular_stream() {
-        let config = stream_config();
-        let (engine, _preview) = Engine::new(&config);
+    /// Emisión en marcha con un Twitch con Enhanced Broadcasting a la que Twitch
+    /// no da configuración (`reason`): queda el respaldo, publicando en el
+    /// servidor de prueba que devuelve.
+    fn fallback_engine(config: &Config, reason: &str) -> (Engine, async_channel::Receiver<()>, mpsc::Receiver<Message>) {
+        let (engine, preview) = Engine::new(config);
         let (port, rx) = fake_server();
         let mut dest = Destination::new(Platform::Twitch);
         dest.server = format!("rtmp://127.0.0.1:{port}/app");
@@ -833,7 +833,15 @@ pub(super) mod tests {
         *engine.inner.stream_started.lock() = Some(Instant::now());
         *engine.inner.enhanced.pending.lock() = Some(dest.id);
         let generation = engine.inner.enhanced.generation.load(Ordering::Acquire);
-        engine.install_enhanced(&dest, &config, Err(anyhow::anyhow!("GPU no soportada")), generation);
+        engine.install_enhanced(&dest, config, Err(anyhow::anyhow!("{reason}")), generation);
+        (engine, preview, rx)
+    }
+
+    /// Si Twitch no da configuración, Twitch emite como cualquier otro destino.
+    #[test]
+    fn fallback_to_regular_stream() {
+        let config = stream_config();
+        let (engine, _preview, rx) = fallback_engine(&config, "GPU no soportada");
         assert_eq!(engine.stats().enhanced, Some(EnhancedState::Fallback("GPU no soportada".into())));
         let publish = rx.recv_timeout(Duration::from_secs(10)).expect("publish");
         assert_eq!(String::from_utf8(publish.payload).unwrap(), "live_plain");
@@ -847,16 +855,7 @@ pub(super) mod tests {
     fn fallback_caps_twitch_bitrate_with_its_own_encoder() {
         let mut config = stream_config();
         config.output.video_bitrate_kbps = 10_000;
-        let (engine, _preview) = Engine::new(&config);
-        let (port, rx) = fake_server();
-        let mut dest = Destination::new(Platform::Twitch);
-        dest.server = format!("rtmp://127.0.0.1:{port}/app");
-        dest.key = "live_plain".into();
-        dest.enhanced = true;
-        *engine.inner.stream_started.lock() = Some(Instant::now());
-        *engine.inner.enhanced.pending.lock() = Some(dest.id);
-        let generation = engine.inner.enhanced.generation.load(Ordering::Acquire);
-        engine.install_enhanced(&dest, &config, Err(anyhow::anyhow!("no disponible")), generation);
+        let (engine, _preview, rx) = fallback_engine(&config, "no disponible");
         {
             let guard = engine.inner.session.lock();
             let session = guard.as_ref().unwrap();
@@ -883,16 +882,7 @@ pub(super) mod tests {
         let canvas = (config.video.width, config.video.height);
         let alerts = crate::config::Source::new("Alertas", crate::config::SourceKind::TwitchAlerts(Default::default()), canvas);
         config.scenes[0].sources.push(alerts);
-        let (engine, _preview) = Engine::new(&config);
-        let (port, rx) = fake_server();
-        let mut dest = Destination::new(Platform::Twitch);
-        dest.server = format!("rtmp://127.0.0.1:{port}/app");
-        dest.key = "live_plain".into();
-        dest.enhanced = true;
-        *engine.inner.stream_started.lock() = Some(Instant::now());
-        *engine.inner.enhanced.pending.lock() = Some(dest.id);
-        let generation = engine.inner.enhanced.generation.load(Ordering::Acquire);
-        engine.install_enhanced(&dest, &config, Err(anyhow::anyhow!("no disponible")), generation);
+        let (engine, _preview, rx) = fallback_engine(&config, "no disponible");
         {
             let guard = engine.inner.session.lock();
             let session = guard.as_ref().unwrap();
