@@ -1,9 +1,10 @@
 //! YouTube en la interfaz: la sesión (entidad `YouTube`) y el bloque «Conectar
 //! con YouTube» de Ajustes → Emisión. Sus mensajes van al chat combinado.
 
+use super::accounts;
 use super::chat::{self as combined, Badge, Chat, Line};
 use super::main_view::MainView;
-use super::twitch::{blocking, lucide, status_box};
+use super::twitch::{lucide, status_box};
 use super::{AppIcon, palette};
 use crate::config::{Destination, Platform, YouTubeAccount};
 use crate::i18n::tr;
@@ -16,6 +17,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Petición a YouTube en su propio hilo, que espera su resultado.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> anyhow::Result<T> {
+    accounts::blocking_named("youtube-api", f).await
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Login {

@@ -1,6 +1,7 @@
 //! Twitch en la interfaz: la sesión (entidad `Twitch`) y el bloque «Conectar
 //! con Twitch» de Ajustes → Emisión. Sus mensajes van al chat combinado.
 
+use super::accounts;
 use super::chat::{self as combined, Badge, BadgeKey, Chat, Line};
 use super::main_view::MainView;
 use super::{AppIcon, palette};
@@ -50,13 +51,9 @@ pub fn lucide(name: &'static str) -> Icon {
     Icon::default().path(SharedString::from(format!("icons/{name}.svg")))
 }
 
-/// Ejecuta `f` en un hilo propio (las llamadas HTTP bloquean) y espera su resultado.
-pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> anyhow::Result<T> {
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::Builder::new().name("twitch-api".into()).spawn(move || {
-        let _ = tx.send_blocking(f());
-    })?;
-    rx.recv().await.map_err(|_| anyhow!(tr("La petición a Twitch se interrumpió", "The request to Twitch was interrupted")))?
+/// Petición a Twitch en su propio hilo, que espera su resultado.
+pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> anyhow::Result<T> {
+    accounts::blocking_named("twitch-api", f).await
 }
 
 /// Cola compartida con 2 hilos dedicados para descargar insignias y emojis sin abrir
