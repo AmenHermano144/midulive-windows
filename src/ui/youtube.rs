@@ -145,24 +145,14 @@ impl YouTube {
 
     fn refresh_ingest(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else { return };
-        let session = self.session;
-        cx.spawn(async move |this, cx| {
-            let result = blocking(move || client.ingest()).await;
-            this.update(cx, |this, cx| {
-                if this.session != session {
-                    return;
-                }
-                match result {
-                    Ok(ingest) => {
-                        this.sync_tokens(cx);
-                        this.update_main(cx, |m| apply_ingest(m, ingest, false));
-                    }
-                    Err(e) => this.api_error(e, cx),
-                }
-            })
-            .ok();
-        })
-        .detach();
+        let (call, session) = (blocking(move || client.ingest()), self.session);
+        accounts::spawn_guarded(cx, call, move |this| this.session == session, |this, result, cx| match result {
+            Ok(ingest) => {
+                this.sync_tokens(cx);
+                this.update_main(cx, |m| apply_ingest(m, ingest, false));
+            }
+            Err(e) => this.api_error(e, cx),
+        });
     }
 
     // ----- inicio de sesión -----

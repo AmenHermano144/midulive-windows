@@ -47,3 +47,23 @@ pub(super) fn store_refreshes<T: 'static>(
         let _ = refresh_tx.try_send((access, refresh));
     }
 }
+
+/// Espera `task` y entrega su resultado al panel sólo si `alive` sigue siendo
+/// cierto: lo que llega de una sesión anterior se descarta.
+pub(super) fn spawn_guarded<T: 'static, R: 'static>(
+    cx: &mut Context<T>,
+    task: impl Future<Output = R> + 'static,
+    alive: impl FnOnce(&T) -> bool + 'static,
+    done: impl FnOnce(&mut T, R, &mut Context<T>) + 'static,
+) {
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        this.update(cx, |this, cx| {
+            if alive(this) {
+                done(this, result, cx);
+            }
+        })
+        .ok();
+    })
+    .detach();
+}

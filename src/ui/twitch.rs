@@ -295,33 +295,22 @@ impl Twitch {
     /// Valida el token (renovándolo si hace falta) y, opcionalmente, actualiza la clave de emisión.
     fn revalidate(&mut self, refresh_key: bool, cx: &mut Context<Self>) {
         let (Some(client), Some(user)) = (self.client.clone(), self.user.clone()) else { return };
-        let session = self.session;
-        cx.spawn(async move |this, cx| {
-            let result = blocking(move || {
-                let scopes = client.validate()?;
-                let key = if refresh_key { Some(client.stream_key(&user.id)?) } else { None };
-                Ok((scopes, key))
-            })
-            .await;
-            this.update(cx, |this, cx| {
-                if this.session != session {
-                    return;
+        let call = blocking(move || {
+            let scopes = client.validate()?;
+            let key = if refresh_key { Some(client.stream_key(&user.id)?) } else { None };
+            Ok((scopes, key))
+        });
+        self.in_session(cx, call, |this, result, cx| match result {
+            Ok((scopes, key)) => {
+                this.sync_tokens(cx);
+                this.missing_scopes = !api::missing_scopes(&scopes).is_empty();
+                cx.notify();
+                if let Some(key) = key {
+                    this.update_main(cx, |m| apply_stream_key(m, key, false));
                 }
-                match result {
-                    Ok((scopes, key)) => {
-                        this.sync_tokens(cx);
-                        this.missing_scopes = !api::missing_scopes(&scopes).is_empty();
-                        cx.notify();
-                        if let Some(key) = key {
-                            this.update_main(cx, |m| apply_stream_key(m, key, false));
-                        }
-                    }
-                    Err(e) => this.api_error(e, cx),
-                }
-            })
-            .ok();
-        })
-        .detach();
+            }
+            Err(e) => this.api_error(e, cx),
+        });
     }
 
     // ----- inicio de sesión -----
@@ -420,6 +409,17 @@ impl Twitch {
     }
 
     // ----- utilidades -----
+
+    /// Espera `task` y entrega su resultado si la sesión sigue siendo la misma.
+    fn in_session<R: 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        task: impl Future<Output = R> + 'static,
+        done: impl FnOnce(&mut Self, R, &mut Context<Self>) + 'static,
+    ) {
+        let session = self.session;
+        accounts::spawn_guarded(cx, task, move |this| this.session == session, done);
+    }
 
     fn update_main(&self, cx: &mut App, f: impl FnOnce(&mut MainView) -> bool) {
         if let Some(main) = self.main.upgrade() {
@@ -613,28 +613,19 @@ impl Twitch {
             cx.notify();
             return;
         };
-        let session = self.session;
-        cx.spawn(async move |this, cx| {
-            let result = blocking(move || client.run_command(&user.id, &command)).await;
-            this.update(cx, |this, cx| {
-                if this.session != session {
-                    return;
+        self.in_session(cx, blocking(move || client.run_command(&user.id, &command)), |this, result, cx| {
+            match result {
+                Ok(done) => {
+                    this.sync_tokens(cx);
+                    this.push(Line::Notice(done), cx);
                 }
-                match result {
-                    Ok(done) => {
-                        this.sync_tokens(cx);
-                        this.push(Line::Notice(done), cx);
-                    }
-                    Err(e) => {
-                        this.push(Line::Error(format!("{e:#}")), cx);
-                        this.api_error(e, cx);
-                    }
+                Err(e) => {
+                    this.push(Line::Error(format!("{e:#}")), cx);
+                    this.api_error(e, cx);
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            }
+            cx.notify();
+        });
     }
 
     // ----- insignias -----
@@ -655,46 +646,38 @@ impl Twitch {
             Err(e) => log::warn!("Emotes de Twitch: {e:#}"),
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            let result = blocking(move || client.badges(&user.id)).await;
-            this.update(cx, |this, cx| {
-                if this.session != session {
-                    return;
-                }
-                match result {
-                    Ok(info) => {
-                        this.badge_info = Some(info);
-                        // Las insignias de los mensajes ya recibidos.
-                        let pending: Vec<BadgeKey> = this
-                            .chat
-                            .read(cx)
-                            .lines()
-                            .iter()
-                            .filter_map(|l| match &l.line {
-                                Line::Message(m) if m.platform == Platform::Twitch => Some(m.badges.clone()),
-                                _ => None,
-                            })
-                            .flatten()
-                            .filter_map(|b| match b {
-                                Badge::Twitch(key) => Some(key),
-                                _ => None,
-                            })
-                            .chain(this.me.iter().flat_map(|me| me.badges.clone()))
-                            .collect();
-                        for badge in &pending {
-                            this.ensure_badge(badge, cx);
-                        }
-                        // Las desconocidas dejan de ocupar sitio: cambia la altura de algunas filas.
-                        let scroller = this.chat.read(cx).scroller.clone();
-                        scroller.update(cx, |s, cx| s.remeasure(cx));
+        self.in_session(cx, blocking(move || client.badges(&user.id)), |this, result, cx| {
+            match result {
+                Ok(info) => {
+                    this.badge_info = Some(info);
+                    // Las insignias de los mensajes ya recibidos.
+                    let pending: Vec<BadgeKey> = this
+                        .chat
+                        .read(cx)
+                        .lines()
+                        .iter()
+                        .filter_map(|l| match &l.line {
+                            Line::Message(m) if m.platform == Platform::Twitch => Some(m.badges.clone()),
+                            _ => None,
+                        })
+                        .flatten()
+                        .filter_map(|b| match b {
+                            Badge::Twitch(key) => Some(key),
+                            _ => None,
+                        })
+                        .chain(this.me.iter().flat_map(|me| me.badges.clone()))
+                        .collect();
+                    for badge in &pending {
+                        this.ensure_badge(badge, cx);
                     }
-                    Err(e) => log::warn!("Insignias de Twitch: {e:#}"),
+                    // Las desconocidas dejan de ocupar sitio: cambia la altura de algunas filas.
+                    let scroller = this.chat.read(cx).scroller.clone();
+                    scroller.update(cx, |s, cx| s.remeasure(cx));
                 }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                Err(e) => log::warn!("Insignias de Twitch: {e:#}"),
+            }
+            cx.notify();
+        });
     }
 
     pub fn client(&self) -> Option<Arc<api::Client>> {
@@ -712,29 +695,20 @@ impl Twitch {
         let Some((_, url)) = self.badge_info.as_ref().and_then(|info| info.get(key)).cloned() else { return };
         self.badge_pending.insert(key.clone());
         let key = key.clone();
-        let session = self.session;
-        cx.spawn(async move |this, cx| {
-            let result = download_image(url).await;
-            this.update(cx, |this, cx| {
-                if this.session != session {
-                    return;
+        self.in_session(cx, download_image(url), move |this, result, cx| {
+            this.badge_pending.remove(&key);
+            match result {
+                Ok(bytes) => {
+                    this.badge_failed.remove(&key);
+                    this.badge_images.insert(key, Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+                    cx.notify();
                 }
-                this.badge_pending.remove(&key);
-                match result {
-                    Ok(bytes) => {
-                        this.badge_failed.remove(&key);
-                        this.badge_images.insert(key, Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
-                        cx.notify();
-                    }
-                    Err(e) => {
-                        this.badge_failed.insert(key, Instant::now());
-                        log::warn!("Insignia de Twitch: {e:#}");
-                    }
+                Err(e) => {
+                    this.badge_failed.insert(key, Instant::now());
+                    log::warn!("Insignia de Twitch: {e:#}");
                 }
-            })
-            .ok();
-        })
-        .detach();
+            }
+        });
     }
 
     /// `None`: la insignia no existe (no se pinta). `Some(None)`: aún se está cargando.
