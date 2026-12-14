@@ -3,7 +3,8 @@
 
 use super::chat::{self, Chat};
 use super::main_view::MainView;
-use super::twitch::{Twitch, languages, lucide};
+use super::lucide;
+use super::twitch::{Twitch, languages};
 use super::youtube::YouTube;
 use super::{AppIcon, palette};
 use crate::config::Platform;

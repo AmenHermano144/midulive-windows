@@ -4,7 +4,7 @@
 use super::accounts::{self, on_click};
 use super::chat::{self as combined, Badge, BadgeKey, Chat, Line};
 use super::main_view::MainView;
-use super::{AppIcon, palette};
+use super::{AppIcon, lucide, palette};
 use crate::config::{Destination, Platform, TwitchAccount, TwitchAlertEvent};
 use crate::i18n::tr;
 use crate::twitch::chat::{ChatEvent, ChatMessage, ChatStatus, NoticeKind};
@@ -15,7 +15,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -45,10 +45,6 @@ pub fn languages() -> [(&'static str, &'static str); 12] {
         ("ru", tr("Ruso", "Russian")),
         ("other", tr("Otro", "Other")),
     ]
-}
-
-pub fn lucide(name: &'static str) -> Icon {
-    Icon::default().path(SharedString::from(format!("icons/{name}.svg")))
 }
 
 /// Petición a Twitch en su propio hilo, que espera su resultado.

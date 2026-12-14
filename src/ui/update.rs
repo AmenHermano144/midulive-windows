@@ -8,7 +8,7 @@
 
 use super::main_view::MainView;
 use super::palette;
-use super::twitch::lucide;
+use super::lucide;
 use crate::i18n::tr;
 use crate::update::{self, Changes, Release, Version};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -116,7 +116,7 @@ impl Updater {
             .and_then(|v| Version::parse(&v))
             .unwrap_or_else(Version::current);
         cx.spawn(async move |this, cx| {
-            let result = on_thread(move || update::check(&current)).await;
+            let result = super::accounts::blocking_named("update-check", move || update::check(&current)).await;
             this.update(cx, |u, cx| u.checked(result, manual, cx)).ok();
         })
         .detach();
@@ -275,7 +275,7 @@ impl Updater {
         };
         let to = current.clone();
         cx.spawn(async move |this, cx| {
-            let changes = match on_thread({
+            let changes = match super::accounts::blocking_named("update-check", {
                 let from = from.clone();
                 move || update::changes_between(&from, &to)
             })
@@ -525,15 +525,6 @@ fn format_date(date: &str) -> Option<String> {
     ][date.month0() as usize];
     let (day, year) = (date.day(), date.year());
     Some(trf!("{day} {month} {year}", "{month} {day}, {year}"))
-}
-
-/// Ejecuta `f` en un hilo propio (las peticiones HTTP bloquean) y espera su resultado.
-async fn on_thread<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> anyhow::Result<T> {
-    let (tx, rx) = async_channel::bounded(1);
-    std::thread::Builder::new().name("update-check".into()).spawn(move || {
-        let _ = tx.send_blocking(f());
-    })?;
-    rx.recv().await?
 }
 
 /// Las novedades de las notas de una versión (las líneas de lista), para el

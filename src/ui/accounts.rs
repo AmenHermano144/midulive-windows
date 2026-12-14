@@ -2,7 +2,7 @@
 
 use super::main_view::MainView;
 use super::palette;
-use super::twitch::lucide;
+use super::lucide;
 use crate::i18n::tr;
 use anyhow::anyhow;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

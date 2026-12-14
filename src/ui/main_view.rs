@@ -6,7 +6,7 @@
 use super::clipboard::{self, Clip};
 use super::dialogs;
 use super::history::{self, History};
-use super::palette;
+use super::{lucide, palette};
 use super::settings;
 use super::chat::Chat;
 use super::live_panel::LivePanel;
@@ -1650,10 +1650,10 @@ impl Shell {
             cx.spawn_in(window, async move |_, cx| {
                 cx.background_executor().timer(Duration::from_millis(1200)).await;
                 main.update_in(cx, |m, window, cx| {
-                    if args.iter().any(|a| a == "--stream") {
+                    if crate::flag(&args, "--stream") {
                         m.toggle_stream(window, cx);
                     }
-                    if args.iter().any(|a| a == "--record") {
+                    if crate::flag(&args, "--record") {
                         m.toggle_record(window, cx);
                     }
                     if let Some(arg) = args.iter().find(|a| a.starts_with("--settings")) {
@@ -3004,10 +3004,6 @@ fn tool(id: &'static str, icon: impl Into<Icon>, tip: &'static str) -> Button {
 }
 
 /// Icono del set Lucide incluido en gpui-kit que no tiene variante en `IconName`.
-fn lucide(name: &'static str) -> Icon {
-    Icon::default().path(SharedString::from(format!("icons/{name}.svg")))
-}
-
 /// Opción de menú contextual que actúa sobre `MainView`.
 fn menu_item(
     main: &WeakEntity<MainView>,

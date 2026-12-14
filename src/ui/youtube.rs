@@ -4,7 +4,7 @@
 use super::accounts::{self, on_click};
 use super::chat::{self as combined, Badge, Chat, Line};
 use super::main_view::MainView;
-use super::twitch::lucide;
+use super::lucide;
 use super::{AppIcon, palette};
 use crate::config::{Destination, Platform, YouTubeAccount};
 use crate::i18n::tr;

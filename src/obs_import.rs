@@ -11,6 +11,7 @@ use crate::config::{
     Crop, Destination, EncoderKind, H264Profile, Platform, RateControl, Rect, Scene, Source,
     SourceKind, parse_hex_color,
 };
+use crate::twitch::http;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -216,37 +217,10 @@ fn obs_color(v: &Value) -> Option<(u32, f32)> {
     Some(((r << 16) | (g << 8) | b, a as f32 / 255.0))
 }
 
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => out.push(b' '),
-            b'%' if i + 2 < bytes.len() => {
-                match u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
-                    Ok(b) => {
-                        out.push(b);
-                        i += 2;
-                    }
-                    Err(_) => out.push(b'%'),
-                }
-            }
-            b => out.push(b),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
+/// Parámetros de la consulta de `url` (el último gana si se repiten).
 fn query_params(url: &str) -> HashMap<String, String> {
-    let query = url.split_once('?').map_or("", |(_, q)| q);
-    let query = query.split('#').next().unwrap_or("");
-    query
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .map(|(k, v)| (percent_decode(k), percent_decode(v)))
-        .collect()
+    let url = url.split('#').next().unwrap_or("");
+    http::query_params(url).into_iter().collect()
 }
 
 fn host_of(server: &str) -> String {
@@ -1451,7 +1425,7 @@ mod tests {
     #[test]
     fn parses_helpers() {
         assert_eq!(obs_color(&serde_json::json!(4278190335u32)), Some((0xFF0000, 1.0)));
-        assert_eq!(percent_decode("Bebas%20Neue+x"), "Bebas Neue x");
+        assert_eq!(query_params("https://x/?font=Bebas%20Neue+x#y")["font"], "Bebas Neue x");
         assert_eq!(parse_size("AVCaptureSessionPreset1280x720"), Some((1280.0, 720.0)));
         let format = decode_base64("Mzg0MHgyMTYwIDI5Ljk3MC0yOS45NzAgMiA4NzU3MDQ0Mzg=").unwrap();
         assert_eq!(parse_size(&String::from_utf8(format).unwrap()), Some((3840.0, 2160.0)));

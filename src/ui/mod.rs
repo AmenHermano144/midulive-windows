@@ -154,6 +154,11 @@ const PLATFORM_LOGOS: &[(&str, &[u8])] = &[
 /// Morado de Twitch.
 pub const TWITCH_PURPLE: u32 = 0x9146FF;
 
+/// Icono de Lucide incluido en la app (`icons/<name>.svg`).
+pub fn lucide(name: &'static str) -> Icon {
+    Icon::default().path(SharedString::from(format!("icons/{name}.svg")))
+}
+
 /// Logo de Twitch de un solo color (el del texto), como los demás iconos: el
 /// contorno con los ojos (el logo a color, como máscara, sale macizo).
 pub fn twitch_glyph() -> Icon {
@@ -449,19 +454,7 @@ pub fn format_bytes(bytes: u64) -> String {
     if b >= 1024.0 * MB { format!("{:.2} GB", b / (1024.0 * MB)) } else { format!("{:.1} MB", b / MB) }
 }
 
-/// Acepta "#RRGGBB", "RRGGBB" o "#RGB".
-pub fn parse_hex_color(text: &str) -> Option<u32> {
-    let hex = text.trim().trim_start_matches('#');
-    match hex.len() {
-        6 => u32::from_str_radix(hex, 16).ok(),
-        3 => {
-            let v = u32::from_str_radix(hex, 16).ok()?;
-            let (r, g, b) = ((v >> 8) & 0xF, (v >> 4) & 0xF, v & 0xF);
-            Some((r * 17) << 16 | (g * 17) << 8 | (b * 17))
-        }
-        _ => None,
-    }
-}
+pub use crate::config::parse_hex_color;
 
 #[cfg(test)]
 mod tests {
@@ -472,14 +465,5 @@ mod tests {
         assert_eq!(format_clock(3723), "01:02:03");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MB");
         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.00 GB");
-    }
-
-    #[core::prelude::v1::test]
-    fn hex_colors() {
-        assert_eq!(parse_hex_color("#FF8800"), Some(0xFF8800));
-        assert_eq!(parse_hex_color("abc"), Some(0xAABBCC));
-        assert_eq!(parse_hex_color(" #0f0 "), Some(0x00FF00));
-        assert_eq!(parse_hex_color("#12345"), None);
-        assert_eq!(parse_hex_color("zzzzzz"), None);
     }
 }

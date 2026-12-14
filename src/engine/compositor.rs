@@ -462,9 +462,7 @@ struct Format {
 impl Format {
     /// El mismo color opaco que escribe to_target, para el clear de cada plano.
     fn background(self, rgb: u32) -> [f64; 3] {
-        let r = ((rgb >> 16) & 255) as f32 / 255.0;
-        let g = ((rgb >> 8) & 255) as f32 / 255.0;
-        let b = (rgb & 255) as f32 / 255.0;
+        let [r, g, b] = platform::cg::rgb_components(rgb).map(|c| c as f32);
         let (y, cb, cr) = match self.matrix {
             ColorMatrix::Bt709 => {
                 let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -1532,12 +1530,8 @@ impl Compositor {
             if let Some(shape) = layer.fx.shape {
                 uniforms.fx[0] = layer.fx.shadow.is_none() as i32;
                 uniforms.shape = [shape.w * k, shape.h * k, shape.radius * k, shape.border * k];
-                uniforms.border = [
-                    ((shape.border_rgb >> 16) & 0xFF) as f32 / 255.0,
-                    ((shape.border_rgb >> 8) & 0xFF) as f32 / 255.0,
-                    (shape.border_rgb & 0xFF) as f32 / 255.0,
-                    1.0,
-                ];
+                let [r, g, b] = platform::cg::rgb_components(shape.border_rgb).map(|c| c as f32);
+                uniforms.border = [r, g, b, 1.0];
             }
             if let Some((clear, opaque)) = layer.fx.fade && (opaque - clear).abs() > 0.0001 {
                 uniforms.fx[0] = 2;
@@ -1561,12 +1555,8 @@ impl Compositor {
             };
             match &layer.content {
                 LayerContent::Color(rgb) => {
-                    uniforms.color = [
-                        ((rgb >> 16) & 0xFF) as f32 / 255.0,
-                        ((rgb >> 8) & 0xFF) as f32 / 255.0,
-                        (rgb & 0xFF) as f32 / 255.0,
-                        1.0,
-                    ];
+                    let [r, g, b] = platform::cg::rgb_components(*rgb).map(|c| c as f32);
+                    uniforms.color = [r, g, b, 1.0];
                     prepared.push((uniforms, None, None, person, None));
                 }
                 LayerContent::Rendered([y, cbcr], format) => {
@@ -1990,12 +1980,7 @@ fn rasterize_card(card: &Card) -> Option<PixelBuffer> {
 /// Pinta los fondos, las imágenes y los textos de `card`.
 fn paint_card(ctx: &CGContext, card: &Card) {
     for &Fill { rect, rgb, alpha, radius } in &card.fills {
-        let color = CGColor::new_srgb(
-            ((rgb >> 16) & 0xFF) as f64 / 255.0,
-            ((rgb >> 8) & 0xFF) as f64 / 255.0,
-            (rgb & 0xFF) as f64 / 255.0,
-            alpha,
-        );
+        let color = platform::cg::srgb_color(rgb, alpha);
         let radius = radius.clamp(0.0, rect.size.width.min(rect.size.height) / 2.0);
         let path = platform::cg::rounded_rect(rect, radius);
         CGContext::set_fill_color_with_color(Some(ctx), Some(&color));
@@ -2645,12 +2630,8 @@ mod core_image_parity {
 
     fn ci_rounded(w: f64, h: f64, rgb: u32, alpha: f64, radius: f64) -> Retained<CIImage> {
         let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w, h));
-        let fill = [
-            ((rgb >> 16) & 0xFF) as f64 / 255.0,
-            ((rgb >> 8) & 0xFF) as f64 / 255.0,
-            (rgb & 0xFF) as f64 / 255.0,
-            alpha,
-        ];
+        let [r, g, b] = platform::cg::rgb_components(rgb);
+        let fill = [r, g, b, alpha];
         platform::ci::rounded_rect(rect, radius.min(w.min(h) / 2.0), fill).unwrap()
     }
 

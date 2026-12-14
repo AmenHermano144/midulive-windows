@@ -1,7 +1,7 @@
 //! Ventana de ajustes: destinos de emisión, codificador, vídeo, audio y grabación.
 
 use super::main_view::{MainView, on};
-use super::twitch::lucide;
+use super::lucide;
 use super::{AppIcon, palette};
 use crate::i18n::tr;
 use crate::config::{
