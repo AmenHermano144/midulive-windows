@@ -976,12 +976,7 @@ impl SourceEditor {
             color_row(tr("Texto", "Text"), &f.rgb, app),
             row(
                 tr("Fondo", "Background"),
-                v_flex().gap_2().child(color_input(&f.bg_rgb, app)).child(
-                    h_flex()
-                        .gap_3()
-                        .child(div().flex_1().child(Slider::new(&f.bg_opacity)))
-                        .child(div().w(px(40.)).text_xs().child(trf!("{:.0} %", "{:.0}%", style.bg_opacity * 100.))),
-                ),
+                v_flex().gap_2().child(color_input(&f.bg_rgb, app)).child(percent_slider(&f.bg_opacity, style.bg_opacity)),
                 app,
             ),
             row(
@@ -1100,12 +1095,7 @@ impl SourceEditor {
                     )
                     .when(feed.background != ChatBackground::None, |el| {
                         el.child(color_input(&f.bg_rgb, app))
-                            .child(
-                                h_flex()
-                                    .gap_3()
-                                    .child(div().flex_1().child(Slider::new(&f.bg_opacity)))
-                                    .child(div().w(px(40.)).text_xs().child(trf!("{:.0} %", "{:.0}%", feed.bg_opacity * 100.))),
-                            )
+                            .child(percent_slider(&f.bg_opacity, feed.bg_opacity))
                             .child(Input::new(&f.bg_radius).prefix(unit(tr("Radio", "Radius"))).suffix(unit("px")))
                     }),
                 app,
@@ -1604,12 +1594,7 @@ impl SourceEditor {
                     )
                     .when(style.background, |el| {
                         el.child(color_input(&f.bg_color, app))
-                            .child(
-                                h_flex()
-                                    .gap_3()
-                                    .child(div().flex_1().child(Slider::new(&f.bg_opacity)))
-                                    .child(div().w(px(40.)).text_xs().child(trf!("{:.0} %", "{:.0}%", style.bg_opacity * 100.))),
-                            )
+                            .child(percent_slider(&f.bg_opacity, style.bg_opacity))
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -1634,6 +1619,14 @@ fn countdown_picker<T: Copy + PartialEq + 'static>(
     dropdown(id, options, current, false, move |value, window, cx| {
         editor.update(cx, |this, cx| this.update_countdown(|c| set(c, value), window, cx)).ok();
     })
+}
+
+/// Deslizador de 0 a 1 con su valor en porcentaje al lado.
+fn percent_slider(state: &Entity<SliderState>, value: f32) -> Div {
+    h_flex()
+        .gap_3()
+        .child(div().flex_1().child(Slider::new(state)))
+        .child(div().w(px(40.)).text_xs().child(trf!("{:.0} %", "{:.0}%", value * 100.)))
 }
 
 /// Interruptor pequeño del editor; `set` recibe el valor nuevo. La etiqueta,
@@ -1814,10 +1807,7 @@ impl Render for SourceEditor {
             })
             .child(row(
                 tr("Opacidad", "Opacity"),
-                h_flex()
-                    .gap_3()
-                    .child(div().flex_1().child(Slider::new(&self.opacity)))
-                    .child(div().w(px(40.)).text_xs().child(trf!("{:.0} %", "{:.0}%", opacity * 100.))),
+                percent_slider(&self.opacity, opacity),
                 app,
             ))
             .children(effect_rows)
