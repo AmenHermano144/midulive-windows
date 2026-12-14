@@ -708,9 +708,8 @@ impl ScreenCapture {
                         }
                         failed_reopens = if started_at.elapsed() > Duration::from_secs(30) { 0 } else { failed_reopens + 1 };
                         let wait = Duration::from_millis(500 << failed_reopens.min(5)).min(Duration::from_secs(10));
-                        let until = Instant::now() + wait;
-                        while Instant::now() < until && !cancelled2.load(Ordering::Relaxed) {
-                            std::thread::sleep(Duration::from_millis(100));
+                        if !super::sys::sleep_unless(&cancelled2, wait) {
+                            return;
                         }
                         continue;
                     }
@@ -718,11 +717,8 @@ impl ScreenCapture {
                         warned = true;
                         log::warn!("Origen de captura no disponible todavía ({target:?}); se reintentará");
                     }
-                    for _ in 0..30 {
-                        if cancelled2.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        std::thread::sleep(Duration::from_millis(100));
+                    if !super::sys::sleep_unless(&cancelled2, Duration::from_secs(3)) {
+                        return;
                     }
                 }
             });

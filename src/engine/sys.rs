@@ -16,6 +16,21 @@ pub fn video_ticks(at: std::time::Instant, fps: u32) -> (u64, std::time::Instant
     (index as u64, boundary(index), boundary(index + 1))
 }
 
+/// Espera `total` en pasos de 100 ms para atender pronto una cancelación.
+/// `false` si se canceló antes de acabar.
+pub fn sleep_unless(cancelled: &std::sync::atomic::AtomicBool, total: std::time::Duration) -> bool {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+    let until = Instant::now() + total;
+    while Instant::now() < until {
+        if cancelled.load(Ordering::Relaxed) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
 /// Tiempo monotónico en nanosegundos.
 pub fn now_ns() -> u64 {
     use std::sync::OnceLock;

@@ -92,11 +92,8 @@ fn play(path: &str, slot: &FrameSlot, control: &VideoControl, cancelled: &Atomic
             warned = true;
             log::warn!("Vídeo no encontrado: {path}; se esperará a que aparezca");
         }
-        for _ in 0..20 {
-            if cancelled.load(Ordering::Relaxed) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        if !super::sys::sleep_unless(cancelled, Duration::from_secs(2)) {
+            return;
         }
     }
     let asset = Asset::open(path);
@@ -159,12 +156,8 @@ fn play(path: &str, slot: &FrameSlot, control: &VideoControl, cancelled: &Atomic
                 }
                 if failures >= 3 {
                     let wait = Duration::from_secs((1u64 << (failures - 3).min(5)).min(30));
-                    let until = Instant::now() + wait;
-                    while Instant::now() < until {
-                        if cancelled.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        std::thread::sleep(Duration::from_millis(100));
+                    if !super::sys::sleep_unless(cancelled, wait) {
+                        return;
                     }
                     origin = super::sys::video_ticks(Instant::now(), fps).2;
                     continue;
