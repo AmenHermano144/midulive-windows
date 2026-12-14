@@ -302,10 +302,7 @@ impl Engine {
             .with_context(|| {
                 trf!("No se pudo crear el codificador de {}×{}", "Could not create the {}×{} encoder", t.width, t.height)
             })?;
-            sizes[ix(t.canvas)] = Some(match t.canvas {
-                Canvas::Main => (config.video.width, config.video.height),
-                Canvas::Vertical => (config.vertical.width, config.vertical.height),
-            });
+            sizes[ix(t.canvas)] = Some(config.canvas_size(t.canvas));
             tracks.push(Track {
                 canvas: t.canvas,
                 encoder: Arc::new(encoder),
