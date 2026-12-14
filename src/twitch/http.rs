@@ -109,6 +109,43 @@ pub fn encode(text: &str) -> String {
     out
 }
 
+/// Deshace `encode` y los `+` de los formularios. Un `%` sin dos cifras
+/// hexadecimales detrás se queda tal cual.
+pub fn decode(text: &str) -> String {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                (Some(high), Some(low)) => {
+                    out.push(high * 16 + low);
+                    i += 2;
+                }
+                _ => out.push(b'%'),
+            },
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parámetros de la consulta de una URL o ruta (`/?a=1&b=2`), decodificados y en orden.
+pub fn query_params(target: &str) -> Vec<(String, String)> {
+    let query = target.split_once('?').map(|(_, q)| q).unwrap_or_default();
+    query
+        .split('&')
+        .filter(|kv| !kv.is_empty())
+        .map(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            (decode(k), decode(v))
+        })
+        .collect()
+}
+
 /// Cuerpo `application/x-www-form-urlencoded`.
 pub fn form(fields: &[(&str, &str)]) -> String {
     fields.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&")
@@ -354,6 +391,15 @@ mod tests {
     fn encodes_forms() {
         assert_eq!(encode("a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9");
         assert_eq!(form(&[("scope", "chat:read chat:edit"), ("id", "x")]), "scope=chat%3Aread%20chat%3Aedit&id=x");
+    }
+
+    #[test]
+    fn decodes_redirect_query() {
+        let params = query_params("/?state=abc&code=4%2F0AQ-x_y&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube+x");
+        assert_eq!(params[0], ("state".into(), "abc".into()));
+        assert_eq!(params[1], ("code".into(), "4/0AQ-x_y".into()));
+        assert_eq!(params[2].1, "https://www.googleapis.com/auth/youtube x");
+        assert_eq!(decode("100%"), "100%");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use super::pkce::{Pkce, random_state};
 use crate::i18n::tr;
-use crate::twitch::http::{self, Body, Response, encode, form};
+use crate::twitch::http::{self, Body, Response, encode, form, query_params};
 use crate::oauth::TokenStore;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
@@ -274,40 +274,6 @@ fn handle_redirect(mut stream: TcpStream, state: &str) -> Result<Option<String>>
     Ok(code)
 }
 
-fn percent_decode(text: &str) -> String {
-    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => out.push(b' '),
-            b'%' if i + 2 < bytes.len() => match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
-                (Some(high), Some(low)) => {
-                    out.push(high * 16 + low);
-                    i += 2;
-                }
-                _ => out.push(b'%'),
-            },
-            b => out.push(b),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn query_params(target: &str) -> Vec<(String, String)> {
-    let query = target.split_once('?').map(|(_, q)| q).unwrap_or_default();
-    query
-        .split('&')
-        .filter(|kv| !kv.is_empty())
-        .map(|kv| {
-            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-            (percent_decode(k), percent_decode(v))
-        })
-        .collect()
-}
-
 pub fn revoke(token: &str) {
     if let Err(e) = http::request("POST", REVOKE, &[], Body::Form(form(&[("token", token)]))) {
         log::warn!("No se pudo revocar el token de YouTube: {e:#}");
@@ -538,15 +504,6 @@ fn pick_ingest(data: &Value) -> Option<Ingest> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn decodes_redirect_query() {
-        let params = query_params("/?state=abc&code=4%2F0AQ-x_y&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube+x");
-        assert_eq!(params[0], ("state".into(), "abc".into()));
-        assert_eq!(params[1], ("code".into(), "4/0AQ-x_y".into()));
-        assert_eq!(params[2].1, "https://www.googleapis.com/auth/youtube x");
-        assert_eq!(percent_decode("100%"), "100%");
-    }
 
     #[test]
     fn loopback_redirect_returns_code() {
