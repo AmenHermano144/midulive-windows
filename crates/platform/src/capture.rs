@@ -309,7 +309,7 @@ pub enum StreamTarget {
 /// Ajustes de una captura de ScreenCaptureKit.
 #[derive(Clone, Copy, Debug)]
 pub struct StreamOptions {
-    /// Tamaño del lienzo: la captura nunca es mayor.
+    /// Tamaño del lienzo; limita la resolución de la captura (ver `capture_scale`).
     pub canvas: (f64, f64),
     /// Intervalo mínimo entre frames.
     pub interval: CMTime,
@@ -326,6 +326,17 @@ pub struct StreamOptions {
     /// (ver `display_filter`). El contenido tiene que incluir las apps sin
     /// ventanas visibles: `fetch_shareable(false, …)`.
     pub hide_notifications: bool,
+}
+
+/// Escala (≤ 1) con la que se captura una pantalla de `pixels` píxeles para
+/// un lienzo `canvas`. El límite es el lienzo, pero nunca menos de 4K: así el
+/// compositor reduce con mejor filtro y los recortes no pierden nitidez. Los
+/// recortes se guardan en píxeles de la captura, así que quien los convierta
+/// tiene que usar esta misma escala.
+pub fn capture_scale(pixels: (f64, f64), canvas: (f64, f64)) -> f64 {
+    let cw = if canvas.0.is_finite() { canvas.0.clamp(3840.0, 16384.0) } else { 3840.0 };
+    let ch = if canvas.1.is_finite() { canvas.1.clamp(2160.0, 16384.0) } else { 2160.0 };
+    (cw / pixels.0.max(1.0)).min(ch / pixels.1.max(1.0)).min(1.0)
 }
 
 /// `SCStreamErrorUserStopped`: el usuario paró la captura desde la barra de menús.
@@ -413,9 +424,7 @@ impl ScreenStream {
                     if !pw.is_finite() || !ph.is_finite() || pw < 1.0 || ph < 1.0 {
                         return None;
                     }
-                    let cw = if options.canvas.0.is_finite() { options.canvas.0.clamp(3840.0, 16384.0) } else { 3840.0 };
-                    let ch = if options.canvas.1.is_finite() { options.canvas.1.clamp(2160.0, 16384.0) } else { 2160.0 };
-                    let fit = (cw / pw).min(ch / ph).min(1.0);
+                    let fit = capture_scale((pw, ph), options.canvas);
                     config.setCaptureResolution(SCCaptureResolutionType::Best);
                     config.setWidth(((pw * fit).round() as usize).clamp(2, 16384) & !1);
                     config.setHeight(((ph * fit).round() as usize).clamp(2, 16384) & !1);

@@ -295,9 +295,11 @@ fn parse_size(text: &str) -> Option<(f32, f32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
-/// Proporción que aplica Midulive al capturar la pantalla: nunca mayor que el lienzo.
+/// Escala con la que Midulive captura una pantalla: los recortes, en píxeles
+/// de la pantalla en OBS, pasan a píxeles de la captura.
 fn capture_fit(pixels: (f32, f32), canvas: (f32, f32)) -> f32 {
-    (canvas.0 / pixels.0.max(1.0)).min(canvas.1 / pixels.1.max(1.0)).min(1.0)
+    let pixels = (f64::from(pixels.0), f64::from(pixels.1));
+    platform::capture::capture_scale(pixels, (f64::from(canvas.0), f64::from(canvas.1))) as f32
 }
 
 fn platform_for(hint: &str, server: &str) -> Platform {
@@ -1464,7 +1466,10 @@ mod tests {
         assert_eq!(platform_for("", "rtmps://fa723fc1b171.global-contribute.live-video.net"), Platform::Kick);
         assert_eq!(platform_for("Facebook Live", "rtmps://live-api-s.facebook.com:443/rtmp/"), Platform::Facebook);
         assert_eq!(platform_for("", "rtmps://live-api-s.facebook.com:443/rtmp/"), Platform::Facebook);
-        assert_eq!(capture_fit((3840.0, 2160.0), (1920.0, 1080.0)), 0.5);
+        // La captura llega al menos a 4K aunque el lienzo sea menor.
+        assert_eq!(capture_fit((3840.0, 2160.0), (1920.0, 1080.0)), 1.0);
+        assert_eq!(capture_fit((5120.0, 2880.0), (1920.0, 1080.0)), 0.75);
+        assert_eq!(capture_fit((5120.0, 2880.0), (7680.0, 4320.0)), 1.0);
         let ini = Ini::parse("\u{feff}[A]\nk = v\n;c\n[B]\nn=2\nempty=\n");
         assert_eq!((ini.get("A", "k"), ini.num("B", "n"), ini.get("B", "empty")), (Some("v"), Some(2.0), None));
     }
