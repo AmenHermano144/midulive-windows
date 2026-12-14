@@ -1321,22 +1321,13 @@ impl Compositor {
         let command = self.metal.queue.commandBuffer()?;
         // Conserva las superficies durante todo el comando. El pase final lee
         // las mismas texturas Metal para que el driver vea la dependencia.
-        let (_first_frame, first_planes) = match self.encode_layers(first, target, &command) {
-            Some(v) => v,
-            None => {
-                self.reduced_pool.borrow_mut().clear();
-                self.in_flight_textures.clear();
-                return None;
-            }
+        let Some((_first_frame, first_planes)) = self.encode_layers(first, target, &command) else {
+            return self.abort_submit();
         };
         let second_frame = match second {
             Some(layers) => match self.encode_layers(layers, target, &command) {
                 Some(v) => Some(v),
-                None => {
-                    self.reduced_pool.borrow_mut().clear();
-                    self.in_flight_textures.clear();
-                    return None;
-                }
+                None => return self.abort_submit(),
             },
             None => None,
         };
@@ -1348,6 +1339,14 @@ impl Compositor {
             layers.push(self.full_canvas_layer(LayerContent::Rendered(planes.clone(), format), opacity));
         }
         self.commit_frame(&layers, target, preview_size, command)
+    }
+
+    /// Si un envío falla a medias, su comando no llega a la GPU: suelta las
+    /// texturas que retenía y las copias reducidas, que quizá nunca se pintaron.
+    fn abort_submit<T>(&mut self) -> Option<T> {
+        self.reduced_pool.borrow_mut().clear();
+        self.in_flight_textures.clear();
+        None
     }
 
     fn encode_layers(&mut self, layers: &[Layer], target: Target, command: &CommandBuffer) -> Option<(PixelBuffer, [Texture; 2])> {
@@ -1376,9 +1375,7 @@ impl Compositor {
     ) -> Option<PendingRender> {
         debug_assert!(preview_size.is_none() || target == Target::Program);
         let Some((buffer, targets)) = self.encode_layers(layers, target, &command) else {
-            self.reduced_pool.borrow_mut().clear();
-            self.in_flight_textures.clear();
-            return None;
+            return self.abort_submit();
         };
         let preview = preview_size.and_then(|(w, h)| {
             if direct_preview(&buffer, w, h) {
