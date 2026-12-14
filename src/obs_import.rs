@@ -633,22 +633,39 @@ impl Importer<'_> {
 
     fn opacity(&mut self, source: &Value) -> f32 {
         let name = source["name"].as_str().unwrap_or("");
-        let mut opacity = 1.0;
+        let opacity = self.fold_filters(source, "Filtros", name, 1.0, |id, settings| match id {
+            "color_filter_v2" => Some(f32_of(&settings["opacity"]).unwrap_or(1.0)),
+            "color_filter" => Some(f32_of(&settings["opacity"]).unwrap_or(100.0) / 100.0),
+            _ => None,
+        });
+        opacity.clamp(0.0, 1.0)
+    }
+
+    /// Multiplica `value` por el factor de cada filtro activo de `source` que
+    /// `factor` reconoce (por su id y sus ajustes) y anota los demás, que
+    /// Midulive no sabe aplicar.
+    fn fold_filters(
+        &mut self,
+        source: &Value,
+        what: &str,
+        name: &str,
+        mut value: f32,
+        factor: impl Fn(&str, &Value) -> Option<f32>,
+    ) -> f32 {
         let mut unsupported = Vec::new();
         for filter in source["filters"].as_array().into_iter().flatten() {
             if filter["enabled"].as_bool() == Some(false) {
                 continue;
             }
-            match filter["id"].as_str().unwrap_or("") {
-                "color_filter_v2" => opacity *= f32_of(&filter["settings"]["opacity"]).unwrap_or(1.0),
-                "color_filter" => opacity *= f32_of(&filter["settings"]["opacity"]).unwrap_or(100.0) / 100.0,
-                _ => unsupported.push(filter["name"].as_str().unwrap_or("?").to_string()),
+            match factor(filter["id"].as_str().unwrap_or(""), &filter["settings"]) {
+                Some(factor) => value *= factor,
+                None => unsupported.push(filter["name"].as_str().unwrap_or("?").to_string()),
             }
         }
         if !unsupported.is_empty() {
-            self.note(format!("Filtros no soportados en «{name}»: {}", unsupported.join(", ")));
+            self.note(format!("{what} no soportados en «{name}»: {}", unsupported.join(", ")));
         }
-        opacity.clamp(0.0, 1.0)
+        value
     }
 
     fn display(&mut self, name: &str, uuid: Option<&str>) -> Option<ObsDisplay> {
@@ -1001,20 +1018,10 @@ impl Importer<'_> {
     fn mic(&mut self, source: &Value, config: &mut Config) {
         let name = source["name"].as_str().unwrap_or("Micrófono");
         let device = source["settings"]["device_id"].as_str().filter(|d| !d.is_empty() && *d != "default");
-        let mut volume = f32_of(&source["volume"]).unwrap_or(1.0);
-        let mut unsupported = Vec::new();
-        for filter in source["filters"].as_array().into_iter().flatten() {
-            if filter["enabled"].as_bool() == Some(false) {
-                continue;
-            }
-            match filter["id"].as_str() {
-                Some("gain_filter") => volume *= db_to_gain(filter["settings"]["db"].as_f64().unwrap_or(0.0)),
-                _ => unsupported.push(filter["name"].as_str().unwrap_or("?").to_string()),
-            }
-        }
-        if !unsupported.is_empty() {
-            self.note(format!("Filtros de audio no soportados en «{name}»: {}", unsupported.join(", ")));
-        }
+        let volume = f32_of(&source["volume"]).unwrap_or(1.0);
+        let volume = self.fold_filters(source, "Filtros de audio", name, volume, |id, settings| {
+            (id == "gain_filter").then(|| db_to_gain(settings["db"].as_f64().unwrap_or(0.0)))
+        });
         if volume > 1.5 {
             self.note(format!("«{name}»: la ganancia de OBS supera el máximo de Midulive (150 %)"));
         }
