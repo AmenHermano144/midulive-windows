@@ -248,9 +248,9 @@ fn pick_device(m: &mut MainView, kind: NewSource, found: Devices, window: &mut W
                 .windows
                 .iter()
                 .map(|w| Choice {
-                    title: w.title.clone(),
+                    title: if w.title.is_empty() { w.app.clone() } else { w.title.clone() },
                     detail: format!("{} · {}×{}", w.app, w.width, w.height),
-                    name: format!("{} — {}", w.app, w.title),
+                    name: if w.title.is_empty() { w.app.clone() } else { format!("{} — {}", w.app, w.title) },
                     kind: SourceKind::Window { window_id: w.id, title: w.title.clone() },
                 })
                 .collect(),

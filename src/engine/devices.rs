@@ -350,8 +350,9 @@ pub fn list_shareable() -> ShareableContent {
             let own_pid = std::process::id() as i32;
             for window in content.windows() {
                 let Some((app, pid)) = window.app else { continue };
+                // Sin filtrar por título: hay ventanas normales sin él (el cliente de
+                // League of Legends, otras apps CEF); el selector usa el nombre de la app.
                 if window.layer != 0
-                    || window.title.is_empty()
                     || window.width < 120.0
                     || window.height < 80.0
                     || pid == own_pid
