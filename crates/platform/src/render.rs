@@ -480,6 +480,11 @@ impl Renderer {
         self.reduced.clear();
     }
 
+    /// Factor de cada copia reducida que se conserva.
+    pub fn reductions(&self) -> Vec<u32> {
+        self.reduced.iter().map(|r| r.factor).collect()
+    }
+
     /// Envía al driver lo dibujado (no espera a que termine).
     pub fn flush(&self) {
         self.gpu.flush();

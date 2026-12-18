@@ -256,6 +256,12 @@ impl PixelBuffer {
         self.0.cpu().is_some()
     }
 
+    /// Sube ahora a la GPU una imagen en memoria (en el hilo que llama), para
+    /// que el compositor no tenga que hacerlo al dibujarla.
+    pub fn prepare_gpu(&self) -> bool {
+        self.0.surface().is_some()
+    }
+
     /// Referencia débil: sirve para saber si la imagen sigue viva sin retenerla.
     pub fn downgrade(&self) -> WeakPixelBuffer {
         WeakPixelBuffer(Arc::downgrade(&self.0))
