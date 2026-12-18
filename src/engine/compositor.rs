@@ -1035,6 +1035,7 @@ impl Compositor {
                 quad: [layer.w * k, layer.h * k, 0.0, 0.0],
                 border: [0.0; 4],
                 fx: [0, 0, 0, i32::from(layer.region != FULL_REGION)],
+                turns: [0; 4],
             };
             if let Some(shape) = layer.fx.shape {
                 uniforms.fx[0] = layer.fx.shadow.is_none() as i32;

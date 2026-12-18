@@ -108,6 +108,9 @@ fn play(path: &str, slot: &FrameSlot, control: &VideoControl, cancelled: &Atomic
     // Con duración desconocida no se puede retomar a mitad: siempre con imagen,
     // y la pasada no se corta aunque nadie use los frames.
     let has_audio = asset.has_audio();
+    // Los vídeos grabados con el móvil en vertical guardan la imagen tumbada y
+    // un giro que hay que aplicar al mostrarla.
+    let turns = asset.video_geometry().map_or(0, |(_, rotation)| rotation / 90);
     let mut origin = super::sys::video_ticks(Instant::now(), fps).2;
     let mut failures = 0;
     // Dónde sigue la pasada en curso tras un cambio (posición y audio entregado).
@@ -134,7 +137,7 @@ fn play(path: &str, slot: &FrameSlot, control: &VideoControl, cancelled: &Atomic
             wait_inactive(origin, duration, &needs_image, cancelled)
         } else {
             match open(&asset, start, with_video) {
-                Some(pass) => run_pass(&pass, origin, audio_from, slot, control, cancelled, &needs_image, with_video),
+                Some(pass) => run_pass(&pass, origin, audio_from, slot, control, cancelled, &needs_image, with_video, turns),
                 None => PassEnd::Finished { produced: false },
             }
         };
@@ -233,6 +236,7 @@ fn run_pass(
     cancelled: &AtomicBool,
     needs_image: &impl Fn() -> bool,
     with_video: bool,
+    turns: u32,
 ) -> PassEnd {
     let mut next_frame = pass.next_video();
     let mut audio: Vec<f32> = Vec::new();
@@ -303,7 +307,11 @@ fn run_pass(
                 if next_frame.as_ref().is_none_or(|next| next.pts > origin.elapsed())
                     && let Some(when) = origin.checked_add(time)
                 {
-                    slot.schedule(when, sample.frame);
+                    let frame = match turns {
+                        0 => sample.frame,
+                        turns => platform::render::rotate_nv12(&sample.frame, turns).unwrap_or(sample.frame),
+                    };
+                    slot.schedule(when, frame);
                     produced = true;
                 }
                 if Instant::now() >= video_budget {

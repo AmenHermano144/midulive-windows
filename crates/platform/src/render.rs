@@ -31,6 +31,7 @@ cbuffer Uniforms : register(b0) {
     float4 quad;   // quad en px de destino: ancho, alto; sombra: desenfoque (px), opacidad
     float4 border; // color del borde (rgb)
     int4 fx;       // x: forma (1) o fundido vertical (2), y: máscara de persona (textura 2), z: capa de sombra; w: hay recorte de UV
+    int4 turns;    // x: cuartos de vuelta en sentido horario con que se muestra la textura (vídeos de móvil)
 };
 
 Texture2D<float4> tex0 : register(t0);
@@ -52,7 +53,12 @@ VertexOut layer_vertex(uint vid : SV_VertexID) {
     float2 p = unit[vid];
     VertexOut o;
     o.position = float4(lerp(rect.x, rect.z, p.x), lerp(rect.y, rect.w, p.y), 0.0, 1.0);
-    o.uv = lerp(region.xy, region.zw, p);
+    // El punto del quad sale de la textura girada: se deshace el giro.
+    float2 t = p;
+    if (turns.x == 1) t = float2(p.y, 1.0 - p.x);
+    else if (turns.x == 2) t = float2(1.0 - p.x, 1.0 - p.y);
+    else if (turns.x == 3) t = float2(1.0 - p.y, p.x);
+    o.uv = lerp(region.xy, region.zw, t);
     o.local = p;
     return o;
 }
@@ -259,6 +265,7 @@ pub struct Uniforms {
     pub quad: [f32; 4],
     pub border: [f32; 4],
     pub fx: [i32; 4],
+    pub turns: [i32; 4],
 }
 
 impl Uniforms {
@@ -776,6 +783,23 @@ pub fn scale_nv12(frame: &PixelBuffer, width: u32, height: u32) -> Option<PixelB
     if (frame.width() as u32, frame.height() as u32) == (width, height) {
         return Some(frame.clone());
     }
+    transform_nv12(frame, width, height, 0)
+}
+
+/// `frame` (NV12) girado `quarter_turns` cuartos de vuelta en sentido horario
+/// (lo que piden los vídeos grabados con el móvil en vertical), en la GPU.
+/// Sale NV12 BT.709 de rango vídeo, con la matriz y el rango convertidos.
+pub fn rotate_nv12(frame: &PixelBuffer, quarter_turns: u32) -> Option<PixelBuffer> {
+    let turns = quarter_turns % 4;
+    if turns == 0 {
+        return Some(frame.clone());
+    }
+    let (w, h) = (frame.width() as u32, frame.height() as u32);
+    let (w, h) = if turns % 2 == 1 { (h, w) } else { (w, h) };
+    transform_nv12(frame, w & !1, h & !1, turns as i32)
+}
+
+fn transform_nv12(frame: &PixelBuffer, width: u32, height: u32, turns: i32) -> Option<PixelBuffer> {
     let mut guard = SCALER.lock();
     if guard.is_none() {
         *guard = Some(Scaler { renderer: Renderer::new()?, pools: HashMap::new() });
@@ -796,6 +820,7 @@ pub fn scale_nv12(frame: &PixelBuffer, width: u32, height: u32) -> Option<PixelB
         decode: [0.0, 1.0, 1.0, 1.0],
         region: [0.0, 0.0, 1.0, 1.0],
         quad: [width as f32, height as f32, 0.0, 0.0],
+        turns: [turns, 0, 0, 0],
         ..Uniforms::default()
     };
     uniforms.set_nv12(frame.is_bt601(), frame.pixel_format() == NV12_VIDEO);
@@ -869,6 +894,38 @@ mod tests {
         assert!(renderer.draw(&target, format, 0, &mut [layer]));
         let lock = target.lock_read().unwrap();
         assert_eq!(&lock.plane(0).unwrap().row(16, 4)[..4], &[0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn rotates_frames_by_quarter_turns() {
+        if Renderer::new().is_none() {
+            return;
+        }
+        // Izquierda negra y derecha blanca, 32×16, en memoria (NV12 de rango vídeo).
+        let (w, h) = (32usize, 16usize);
+        let mut data = vec![128u8; w * h + w * h / 2];
+        for y in 0..h {
+            for x in 0..w {
+                data[y * w + x] = if x < w / 2 { 16 } else { 235 };
+            }
+        }
+        let frame = PixelBuffer::from_cpu(NV12_VIDEO, w as u32, h as u32, ColorMatrix::Bt709, data).unwrap();
+        let luma = |frame: &PixelBuffer, x: usize, y: usize| {
+            let lock = frame.lock_read().unwrap();
+            let plane = lock.plane(0).unwrap();
+            plane.data[y * plane.stride + x]
+        };
+        // Tres cuartos (270° en sentido horario): la derecha queda arriba.
+        let turned = rotate_nv12(&frame, 3).unwrap();
+        assert_eq!((turned.width(), turned.height()), (16, 32));
+        assert!(luma(&turned, 8, 2) > 200 && luma(&turned, 8, 29) < 40);
+        // Un cuarto: la derecha queda abajo.
+        let turned = rotate_nv12(&frame, 1).unwrap();
+        assert!(luma(&turned, 8, 2) < 40 && luma(&turned, 8, 29) > 200);
+        // Media vuelta: la derecha queda a la izquierda.
+        let turned = rotate_nv12(&frame, 2).unwrap();
+        assert_eq!((turned.width(), turned.height()), (32, 16));
+        assert!(luma(&turned, 2, 8) > 200 && luma(&turned, 29, 8) < 40);
     }
 
     #[test]
