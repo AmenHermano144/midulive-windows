@@ -6,6 +6,11 @@
 //! desde sus hilos. Las secuencias de llamadas que dependen del estado del
 //! contexto (fijar shaders, vistas…) van dentro de [`Gpu::context`], que toma
 //! el mismo cerrojo que usan ellos.
+//!
+//! Orden de cerrojos: con el del dispositivo tomado no se pide ningún otro
+//! (ni el de las cachés de aquí ni el `OnceLock` de la subida de un frame), y
+//! con uno propio tomado no se suelta ningún recurso de D3D11 (soltarlo puede
+//! necesitar el del dispositivo). Si no, dos hilos se bloquean entre sí.
 
 use crate::frame::{BGRA, GRAY8, NV12_FULL, NV12_VIDEO};
 use parking_lot::Mutex;
@@ -220,11 +225,13 @@ impl Gpu {
     /// Textura de lectura por CPU del mismo formato y tamaño (se reutilizan).
     fn staging(&self, format: DXGI_FORMAT, width: u32, height: u32) -> Option<ID3D11Texture2D> {
         let key = (format, width, height);
-        let mut cache = self.staging.lock();
-        if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
-            let (_, tex) = cache.remove(i);
-            cache.push((key, tex.clone()));
-            return Some(tex);
+        {
+            let mut cache = self.staging.lock();
+            if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
+                let (_, tex) = cache.remove(i);
+                cache.push((key, tex.clone()));
+                return Some(tex);
+            }
         }
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
@@ -239,10 +246,14 @@ impl Gpu {
             MiscFlags: 0,
         };
         let tex = create_texture(&self.device, &desc, None)?;
-        if cache.len() >= 6 {
-            cache.remove(0);
-        }
-        cache.push((key, tex.clone()));
+        let evicted = {
+            let mut cache = self.staging.lock();
+            let evicted = (cache.len() >= 6).then(|| cache.remove(0));
+            cache.push((key, tex.clone()));
+            evicted
+        };
+        // Fuera del cerrojo de la caché (ver el orden de cerrojos).
+        drop(evicted);
         Some(tex)
     }
 
@@ -279,7 +290,8 @@ impl Gpu {
 
     /// Textura de subida (destino de `UpdateSubresource`) reutilizada si la hay.
     pub(crate) fn upload_surface(&self, fourcc: u32, width: u32, height: u32) -> Option<Surface> {
-        if let Some(surface) = self.uploads.lock().get_mut(&(fourcc, width, height)).and_then(Vec::pop) {
+        let reused = self.uploads.lock().get_mut(&(fourcc, width, height)).and_then(Vec::pop);
+        if let Some(surface) = reused {
             return Some(surface);
         }
         Surface::create(self, fourcc, width, height, SurfaceUse::Upload)
@@ -287,17 +299,25 @@ impl Gpu {
 
     /// Devuelve una textura de subida para la siguiente imagen del mismo formato.
     pub(crate) fn recycle_upload(&self, surface: Surface) {
-        let mut uploads = self.uploads.lock();
-        let free = uploads.entry((surface.fourcc, surface.width, surface.height)).or_default();
-        if free.len() < 4 {
-            free.push(surface);
-        }
+        let surplus = {
+            let mut uploads = self.uploads.lock();
+            let free = uploads.entry((surface.fourcc, surface.width, surface.height)).or_default();
+            if free.len() < 4 {
+                free.push(surface);
+                None
+            } else {
+                Some(surface)
+            }
+        };
+        // Fuera del cerrojo de la caché (ver el orden de cerrojos).
+        drop(surplus);
     }
 
     /// Suelta las texturas de subida y de lectura que no se usan.
     pub fn trim(&self) {
-        self.uploads.lock().clear();
-        self.staging.lock().clear();
+        let uploads = std::mem::take(&mut *self.uploads.lock());
+        let staging = std::mem::take(&mut *self.staging.lock());
+        drop((uploads, staging));
     }
 
     pub(crate) fn dxgi_device(&self) -> Option<IDXGIDevice> {

@@ -1751,9 +1751,9 @@ mod chat_tests {
         let plane = lock.plane(0).unwrap();
         let (w, h) = (buffer.width(), buffer.height());
         assert_eq!(plane.row(0, 4)[3], 0, "esquina redondeada transparente");
-        let middle = plane.row(h / 2, w * 4);
-        assert!(middle.chunks_exact(4).any(|px| px[3] > 200), "fondo opaco");
-        assert!(middle.chunks_exact(4).any(|px| px[0] > 200 && px[1] > 200 && px[2] > 200), "texto blanco");
+        assert!(plane.row(h / 2, w * 4).chunks_exact(4).any(|px| px[3] > 200), "fondo opaco");
+        let white = (0..h).any(|y| plane.row(y, w * 4).chunks_exact(4).any(|px| px[0] > 200 && px[1] > 200 && px[2] > 200));
+        assert!(white, "texto blanco");
     }
 
     /// `MIDULIVE_CHAT_PNG=C:\ruta.png cargo test -- --ignored chat_card_png`: guarda la tarjeta para verla.

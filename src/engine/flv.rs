@@ -307,7 +307,7 @@ pub fn video_frame(nalus: &[u8], keyframe: bool, ts_ms: u32, cts_ms: i32, hevc: 
 
 /// Rellena el payload directamente en el paquete que compartirán todos los destinos.
 /// `fill` debe añadir exactamente `len` bytes al final del cuerpo (sin rellenarlo
-/// antes con ceros: se copia una sola vez desde VideoToolbox).
+/// antes con ceros: se copia una sola vez desde Media Foundation).
 pub fn video_frame_track(
     len: usize,
     keyframe: bool,

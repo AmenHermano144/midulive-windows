@@ -160,7 +160,7 @@ pub struct MainView {
     /// Pantallas conectadas en la última comprobación (`sync_displays`).
     displays_seen: Vec<u32>,
     clipboard: Option<Clip>,
-    /// Panel con el que se interactuó por última vez: decide qué copia ⌘C.
+    /// Panel con el que se interactuó por última vez: decide qué copia Ctrl+C.
     target: EditTarget,
     /// Cuentas atrás de todas las escenas y si se ven ahora mismo.
     countdowns_shown: HashMap<u64, bool>,
@@ -717,7 +717,7 @@ impl MainView {
         self.clipboard.is_some()
     }
 
-    /// ⌘C: la fuente seleccionada si se estaba trabajando con fuentes; si no, la escena activa.
+    /// Ctrl+C: la fuente seleccionada si se estaba trabajando con fuentes; si no, la escena activa.
     fn copy_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected.filter(|_| self.target == EditTarget::Sources) {
             Some(id) => self.copy_source(id, window, cx),
@@ -742,7 +742,7 @@ impl MainView {
         cx.notify();
     }
 
-    /// ⌘V: una escena se pega tras la activa; una fuente, encima de todo en la escena activa.
+    /// Ctrl+V: una escena se pega tras la activa; una fuente, encima de todo en la escena activa.
     pub fn paste(&mut self, cx: &mut Context<Self>) {
         match self.clipboard.clone() {
             Some(Clip::Scene(scene)) => self.paste_scene(&scene, cx),
@@ -769,14 +769,14 @@ impl MainView {
         self.scene_changed(cx);
     }
 
-    /// Clic en una fila de escena: la activa y hace que ⌘C copie escenas.
+    /// Clic en una fila de escena: la activa y hace que Ctrl+C copie escenas.
     fn focus_scene(&mut self, id: u64, cx: &mut Context<Self>) {
         self.target = EditTarget::Scenes;
         self.select_scene(id, cx);
         cx.notify();
     }
 
-    /// Clic en una fila de fuente: la selecciona y hace que ⌘C copie fuentes.
+    /// Clic en una fila de fuente: la selecciona y hace que Ctrl+C copie fuentes.
     fn focus_source(&mut self, id: u64, cx: &mut Context<Self>) {
         self.target = EditTarget::Sources;
         self.selected = Some(id);
@@ -991,7 +991,7 @@ impl MainView {
         }
     }
 
-    /// Atajos ⌘1…⌘9.
+    /// Atajos Ctrl+1…Ctrl+9.
     fn select_scene_index(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(id) = self.config.scenes.get(index).map(|s| s.id) {
             self.select_scene(id, cx);
@@ -1260,7 +1260,7 @@ impl MainView {
 
     // ----- interacción con el preview (coordenadas de lienzo) -----
 
-    /// `crop_modifier` (⌥): las esquinas recortan en vez de escalar. Los
+    /// `crop_modifier` (Alt): las esquinas recortan en vez de escalar. Los
     /// tiradores laterales siempre recortan las fuentes que lo admiten.
     fn preview_mouse_down(&mut self, pos: (f32, f32), handle_radius: f32, crop_modifier: bool, cx: &mut Context<Self>) {
         self.target = EditTarget::Sources;
@@ -1603,7 +1603,7 @@ impl Shell {
             }),
             cx.observe(&meters, |_, _, cx| cx.notify()),
         ];
-        // Al cambiar de app con ⌘ pulsado no llega la suelta de la tecla.
+        // Al cambiar de app con Ctrl pulsado (Ctrl+Alt+Supr…) no llega la suelta de la tecla.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if !window.is_window_active() {
                 this.dock.update(cx, |dock, cx| dock.set_scene_hints(false, cx));
@@ -1616,7 +1616,7 @@ impl Shell {
             shell.update(cx, |s, cx| s.request_close(window, cx)).ok();
             false
         });
-        // El menú y ⌘Q también funcionan con el foco en un diálogo de ajustes.
+        // El menú y Ctrl+Q también funcionan con el foco en un diálogo de ajustes.
         let shell = cx.weak_entity();
         App::on_action(cx, move |_: &super::Quit, cx| {
             let shell = shell.clone();
@@ -1839,8 +1839,8 @@ impl Render for Shell {
             }))
             .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, _, cx| {
                 let m = ev.modifiers;
-                let only_cmd = m.platform && !(m.shift || m.alt || m.control);
-                this.dock.update(cx, |dock, cx| dock.set_scene_hints(only_cmd, cx));
+                let only_ctrl = m.control && !(m.shift || m.alt || m.platform);
+                this.dock.update(cx, |dock, cx| dock.set_scene_hints(only_ctrl, cx));
             }))
             .on_action(on(main, |m, _: &OpenSettings, window, cx| settings::open(m, window, cx)))
             .on_action(on(main, |_, _: &ShowAbout, window, cx| super::about::open(window, cx)))
@@ -2135,7 +2135,7 @@ impl Render for TopBar {
                                     .ghost()
                                     .small()
                                     .icon(lucide("undo-2"))
-                                    .tooltip(tr("Deshacer (⌘Z)", "Undo (⌘Z)"))
+                                    .tooltip(tr("Deshacer (Ctrl+Z)", "Undo (Ctrl+Z)"))
                                     .disabled(!m.can_undo())
                                     .on_click(on(&main, |m, _: &ClickEvent, _, cx| m.undo(cx))),
                             )
@@ -2144,7 +2144,7 @@ impl Render for TopBar {
                                     .ghost()
                                     .small()
                                     .icon(lucide("redo-2"))
-                                    .tooltip(tr("Rehacer (⇧⌘Z)", "Redo (⇧⌘Z)"))
+                                    .tooltip(tr("Rehacer (Ctrl+Y)", "Redo (Ctrl+Y)"))
                                     .disabled(!m.can_redo())
                                     .on_click(on(&main, |m, _: &ClickEvent, _, cx| m.redo(cx))),
                             ),
@@ -2154,9 +2154,24 @@ impl Render for TopBar {
                             .ghost()
                             .small()
                             .icon(IconName::Settings)
-                            .tooltip(tr("Ajustes (⌘,)", "Settings (⌘,)"))
+                            .tooltip(tr("Ajustes (Ctrl+,)", "Settings (Ctrl+,)"))
                             .on_click(on(&main, |m, _: &ClickEvent, window, cx| settings::open(m, window, cx))),
-                    )),
+                    ))
+                    // Windows no tiene barra de menús: lo que en macOS va en el menú de la app.
+                    .child(own_clicks(div().id("app-menu-wrap").child(
+                        Button::new("app-menu").ghost().small().icon(IconName::Ellipsis).dropdown_menu(|menu, _, _| {
+                            menu.item(PopupMenuItem::new(tr("Acerca de Midulive", "About Midulive")).on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(ShowAbout), cx)
+                            }))
+                            .item(PopupMenuItem::new(tr("Buscar actualizaciones…", "Check for Updates…")).on_click(
+                                |_, window, cx| window.dispatch_action(Box::new(super::CheckForUpdates), cx),
+                            ))
+                            .separator()
+                            .item(PopupMenuItem::new(tr("Salir de Midulive", "Quit Midulive")).on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(super::Quit), cx)
+                            }))
+                        }),
+                    ))),
             )
     }
 }
@@ -2666,7 +2681,7 @@ struct Dock {
     /// Señal en el micrófono y en el audio del sistema, y si el micro llega
     /// saturado, al último repintado.
     live: (bool, bool, bool),
-    /// ⌘ pulsado: las escenas muestran su atajo (⌘1…⌘9).
+    /// Ctrl pulsado: las escenas muestran su atajo (Ctrl+1…Ctrl+9).
     scene_hints: bool,
     /// Botón de emisión: cuánto lleva pulsado (ver `Hold`).
     hold: Hold,
@@ -3276,7 +3291,7 @@ impl Dock {
                 )
                 .child(div().flex_1().min_w_0().truncate().text_sm().child(scene.name.clone()))
                 .when(self.scene_hints && ix < 9, |el| {
-                    el.child(div().text_xs().text_color(theme.muted_foreground).child(format!("⌘{}", ix + 1)))
+                    el.child(div().text_xs().text_color(theme.muted_foreground).child(format!("Ctrl+{}", ix + 1)))
                 })
                 .context_menu({
                     let weak = main.downgrade();

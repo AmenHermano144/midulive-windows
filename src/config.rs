@@ -254,9 +254,9 @@ impl Destination {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EncoderKind {
-    /// H.264 por hardware (VideoToolbox, Apple Silicon / Intel QSV).
+    /// H.264 por hardware (Media Foundation: NVENC, AMF o Quick Sync).
     H264Hardware,
-    /// H.264 por software (VideoToolbox, sin aceleración).
+    /// H.264 por software (el codificador de Microsoft, en la CPU).
     H264Software,
     /// HEVC por hardware (Enhanced RTMP; sólo algunas plataformas).
     HevcHardware,
@@ -268,9 +268,9 @@ impl EncoderKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            EncoderKind::H264Hardware => "Apple VT H.264 (hardware)",
-            EncoderKind::H264Software => "Apple VT H.264 (software)",
-            EncoderKind::HevcHardware => "Apple VT HEVC (hardware, Enhanced RTMP)",
+            EncoderKind::H264Hardware => "H.264 (hardware)",
+            EncoderKind::H264Software => "H.264 (software)",
+            EncoderKind::HevcHardware => "HEVC (hardware, Enhanced RTMP)",
         }
     }
 
@@ -338,7 +338,7 @@ impl RecordQuality {
         }
     }
 
-    /// Calidad constante de VideoToolbox (`kVTCompressionPropertyKey_Quality`, 0..1)
+    /// Calidad constante del codificador (`CODECAPI_AVEncCommonQuality`, 0..1)
     /// para grabación local: mantiene QP bajo desde el primer fotograma clave.
     /// `None` cuando reutiliza el codificador de emisión.
     pub fn vt_quality(self) -> Option<f32> {
@@ -526,7 +526,7 @@ impl Default for OutputSettings {
     fn default() -> Self {
         let record_dir = dirs::video_dir()
             .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("/tmp"))
+            .unwrap_or_else(std::env::temp_dir)
             .to_string_lossy()
             .to_string();
         Self {
@@ -547,7 +547,8 @@ impl Default for OutputSettings {
     }
 }
 
-pub const AUDIO_BITRATES: [u32; 5] = [96, 128, 160, 192, 256];
+/// El codificador AAC de Windows llega hasta 192 kbps.
+pub const AUDIO_BITRATES: [u32; 4] = [96, 128, 160, 192];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1928,7 +1929,8 @@ impl Config {
         self.output.video_bitrate_kbps = self.output.video_bitrate_kbps.clamp(200, 150_000);
         self.output.keyframe_interval_sec = self.output.keyframe_interval_sec.clamp(1, 30);
         if !AUDIO_BITRATES.contains(&self.output.audio_bitrate_kbps) {
-            self.output.audio_bitrate_kbps = 160;
+            // Los perfiles de macOS podían pedir 256 kbps: se queda en el máximo.
+            self.output.audio_bitrate_kbps = if self.output.audio_bitrate_kbps > 192 { 192 } else { 160 };
         }
         self.audio.mic_volume = finite_clamp(self.audio.mic_volume, 1.0, 0.0, 2.0);
         self.audio.system_volume = finite_clamp(self.audio.system_volume, 1.0, 0.0, 2.0);

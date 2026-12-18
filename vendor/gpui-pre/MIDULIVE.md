@@ -47,6 +47,12 @@ Lo comprueban los tests `live_tick_only_rebuilds_the_live_stats` (sólo se rehac
 columnas que cambian) y `a_reused_dock_column_keeps_its_clicks` (una columna reutilizada
 mientras se rehace el panel sigue recibiendo clics y abre su menú).
 
+## 3. Manifiesto de Windows (`resources/windows/gpui.manifest.xml`)
+
+GPUI incrusta su manifiesto en el ejecutable de la app (sólo puede haber uno). Se le
+añaden `activeCodePage` UTF-8 (rutas y textos con acentos en las APIs `A`) y
+`longPathAware` (rutas de más de 260 caracteres en grabaciones e imágenes).
+
 ## Al actualizar gpui-kit
 
 Si gpui-kit pasa a otra versión de `gpui-pre`, el parche deja de aplicarse (cargo avisa de

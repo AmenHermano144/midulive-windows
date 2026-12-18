@@ -1788,8 +1788,8 @@ impl Render for SourceEditor {
                         .child(hint(crop_hint, app))
                         .child(hint(
                             tr(
-                                "En el preview: arrastra los tiradores laterales, o ⌥ + esquina.",
-                                "In the preview: drag the side handles, or ⌥ + corner.",
+                                "En el preview: arrastra los tiradores laterales, o Alt + esquina.",
+                                "In the preview: drag the side handles, or Alt + corner.",
                             ),
                             app,
                         )),

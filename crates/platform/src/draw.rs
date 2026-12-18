@@ -128,7 +128,7 @@ pub enum FontDesign {
     Mono,
     /// La más redondeada disponible (Arial Rounded MT, si no Segoe UI).
     Rounded,
-    /// Georgia / Cambria.
+    /// Cambria (cifras tabulares) / Georgia.
     Serif,
 }
 
@@ -146,7 +146,7 @@ impl FontDesign {
                 system,
                 pick(&["Cascadia Mono", "Consolas"]).unwrap_or("Consolas"),
                 pick(&["Arial Rounded MT Bold"]).unwrap_or(system),
-                pick(&["Georgia", "Cambria"]).unwrap_or("Georgia"),
+                pick(&["Cambria", "Georgia"]).unwrap_or("Cambria"),
             ]
         });
         families[self as usize]

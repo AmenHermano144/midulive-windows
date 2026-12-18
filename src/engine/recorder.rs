@@ -358,7 +358,7 @@ struct MovieIndex {
     hevc: bool,
     video_config: Vec<u8>,
     /// Configuraciones del códec que llegaron con la grabación en marcha (al
-    /// recrearse la sesión de VideoToolbox puede cambiar su SPS/PPS) y la
+    /// recrearse la sesión de Media Foundation puede cambiar su SPS/PPS) y la
     /// muestra desde la que valen. Cada una es otra descripción en `stsd`: sin
     /// ellas, lo grabado después se decodificaría con la anterior.
     later_configs: Vec<(u32, Vec<u8>)>,
@@ -1096,7 +1096,7 @@ mod tests {
             mp4.packet(frame * 33, &flv::video_frame(&[7; 50], frame % 30 == 0, frame * 33, 0, false)).unwrap();
             if frame == 59 {
                 mp4.packet(0, &header(&a)).unwrap(); // repetida: no cambia nada
-                mp4.packet(0, &header(&b)).unwrap(); // la sesión de VideoToolbox se recreó
+                mp4.packet(0, &header(&b)).unwrap(); // la sesión de Media Foundation se recreó
             }
         }
         mp4.finish().unwrap();
@@ -1107,11 +1107,11 @@ mod tests {
         assert!(bytes.windows(a.len()).any(|w| w == a) && bytes.windows(b.len()).any(|w| w == b));
     }
 
-    /// Con VideoToolbox de verdad: dos sesiones con perfiles distintos (otro
+    /// Con Media Foundation de verdad: dos sesiones con perfiles distintos (otro
     /// SPS) en el mismo MP4. `MIDULIVE_MP4_OUT` guarda el archivo para
     /// decodificarlo (p. ej. `ffmpeg -v error -i ARCHIVO -f null -`).
     #[test]
-    #[ignore = "VideoToolbox; deja el MP4 en MIDULIVE_MP4_OUT"]
+    #[ignore = "Media Foundation; deja el MP4 en MIDULIVE_MP4_OUT"]
     fn codec_change_mid_recording_with_real_encoders() {
         use crate::config::{EncoderKind, H264Profile, RateControl};
         use crate::engine::sys::{BufferPool, ColorMatrix};

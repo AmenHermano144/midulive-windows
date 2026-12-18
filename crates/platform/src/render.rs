@@ -494,6 +494,13 @@ impl Renderer {
     /// borrándolo antes con el color `background` (0xRRGGBB opaco).
     pub fn draw(&mut self, target: &PixelBuffer, format: TargetFormat, background: u32, layers: &mut [DrawLayer]) -> bool {
         let Some(surface) = target.surface() else { return false };
+        // Las imágenes en memoria se suben antes de tomar el cerrojo del
+        // dispositivo (ver el orden de cerrojos en `d3d`).
+        for layer in layers.iter() {
+            for frame in layer.frame.iter().chain(&layer.person) {
+                let _ = frame.surface();
+            }
+        }
         let ctx = self.gpu.context();
         // SAFETY: estados y shaders propios; las vistas de los destinos y orígenes
         // son de superficies vivas durante toda la función (las retienen `target` y `layers`).

@@ -1,4 +1,4 @@
-# Configuración de cargo-about para THIRD_PARTY_LICENSES.md (ver scripts/licenses.sh).
+# Configuración de cargo-about para THIRD_PARTY_LICENSES.md (ver scripts/licenses.ps1).
 # Licencias aceptadas, por orden de preferencia cuando un crate ofrece varias.
 accepted = [
     "MIT",
@@ -18,8 +18,8 @@ accepted = [
     "CDLA-Permissive-2.0",
     "MPL-2.0",
 ]
-# Solo lo que se compila para la app (macOS).
-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+# Solo lo que se compila para la app (Windows).
+targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
 ignore-dev-dependencies = true
 ignore-build-dependencies = true
 # Los crates propios (publish = false) no son de terceros.

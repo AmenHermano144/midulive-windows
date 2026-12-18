@@ -1,5 +1,0 @@
-/* Textos de los permisos de macOS, en español. */
-"NSCameraUsageDescription" = "Midulive usa la cámara como fuente de vídeo para tus directos y grabaciones.";
-"NSMicrophoneUsageDescription" = "Midulive usa el micrófono como fuente de audio para tus directos y grabaciones.";
-"NSScreenCaptureUsageDescription" = "Midulive captura la pantalla y las ventanas que añadas como fuente.";
-"NSAudioCaptureUsageDescription" = "Midulive captura el audio del sistema para incluirlo en tus directos.";

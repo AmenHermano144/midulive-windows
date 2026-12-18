@@ -439,7 +439,7 @@ fn dragging_crop_handles() {
     assert_eq!(crop, Crop { left: 100., ..Crop::default() });
     assert_eq!(moved, (150., 100., 910., 540.));
 
-    // Esquina inferior derecha con ⌥: recorta los dos lados a la vez.
+    // Esquina inferior derecha con Alt: recorta los dos lados a la vez.
     let (moved, crop) = drag_crop(RIGHT | BOTTOM, (-80., -40.), native, rect, Crop::default());
     assert_eq!(crop, Crop { right: 160., bottom: 80., ..Crop::default() });
     assert_eq!(moved, (100., 100., 880., 500.));

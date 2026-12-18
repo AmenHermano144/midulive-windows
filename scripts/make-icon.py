@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Genera resources/AppIcon.icns: una antena de emisión en pixel-art sobre el mismo
+"""Genera resources/Midulive.ico: una antena de emisión en pixel-art sobre el mismo
 cuadrado oscuro redondeado que los iconos de midterm y Mini.
 
-Requiere Pillow e `iconutil` (macOS).  Uso: ./scripts/make-icon.py [preview.png]
+Requiere Pillow.  Uso: python scripts/make-icon.py [preview.png]
 """
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -40,10 +38,10 @@ def draw() -> Image.Image:
     s = SIZE * SS
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    # Cuerpo: rejilla de iconos de macOS (cuadrado de 824 con 100 de margen), como midterm.
+    # Cuerpo: en Windows los iconos llenan casi todo su cuadro (margen de 32).
     d.rounded_rectangle(
-        (100 * SS, 100 * SS, 924 * SS - 1, 924 * SS - 1),
-        radius=185 * SS,
+        (32 * SS, 32 * SS, 992 * SS - 1, 992 * SS - 1),
+        radius=200 * SS,
         fill=(11, 11, 11, 255),
         outline=(41, 41, 41, 255),
         width=6 * SS,
@@ -62,20 +60,12 @@ def draw() -> Image.Image:
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     master = draw()
-    if len(sys.argv) > 1:  # vista previa: ./scripts/make-icon.py preview.png
+    if len(sys.argv) > 1:  # vista previa: python scripts/make-icon.py preview.png
         master.save(sys.argv[1])
         return
-    with tempfile.TemporaryDirectory() as tmp:
-        iconset = Path(tmp) / "AppIcon.iconset"
-        iconset.mkdir()
-        for size in (16, 32, 128, 256, 512):
-            for scale in (1, 2):
-                px = size * scale
-                img = master if px == SIZE else master.resize((px, px), Image.LANCZOS)
-                img.save(iconset / f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png")
-        out = root / "resources" / "AppIcon.icns"
-        subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(out)], check=True)
-        print(f"Listo: {out}")
+    out = root / "resources" / "Midulive.ico"
+    master.save(out, sizes=[(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)])
+    print(f"Listo: {out}")
 
 
 if __name__ == "__main__":

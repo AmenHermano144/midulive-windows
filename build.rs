@@ -5,15 +5,10 @@ const BUILD_SETTINGS: [&str; 3] =
 
 fn main() {
     let root = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-
-    // Incrusta Info.plist en el binario para que macOS muestre los diálogos de
-    // permisos (cámara, micrófono) también al ejecutar con `cargo run`, sin bundle.
-    let plist = root.join("resources/Info.plist");
-    println!("cargo:rerun-if-changed={}", plist.display());
-    println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}", plist.display());
+    embed_resources(&root);
 
     // Lo que ya viene en el entorno manda sobre `.env.local`. Si el archivo no
-    // existe no se vigila (Cargo recompilaría siempre): tras crearlo, `touch build.rs`.
+    // existe no se vigila (Cargo recompilaría siempre): tras crearlo, toca build.rs.
     for key in BUILD_SETTINGS {
         println!("cargo:rerun-if-env-changed={key}");
     }
@@ -27,4 +22,50 @@ fn main() {
             println!("cargo:rustc-env={key}={value}");
         }
     }
+}
+
+/// Icono y versión del ejecutable (el actualizador lee esa versión para
+/// comprobar lo que descarga). El manifiesto lo incrusta GPUI (ver
+/// vendor/gpui-pre/MIDULIVE.md).
+fn embed_resources(root: &std::path::Path) {
+    let version = env!("CARGO_PKG_VERSION");
+    let numbers: Vec<u16> = version.split(['.', '-']).take(3).map(|n| n.parse().unwrap_or(0)).collect();
+    let [major, minor, patch] = [0, 1, 2].map(|i| numbers.get(i).copied().unwrap_or(0));
+    let resources = root.join("resources");
+    let rc = format!(
+        r#"#pragma code_page(65001)
+#include <winver.h>
+1 ICON "{icon}"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION {major},{minor},{patch},0
+PRODUCTVERSION {major},{minor},{patch},0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "Midulive"
+      VALUE "FileDescription", "Midulive"
+      VALUE "FileVersion", "{version}"
+      VALUE "InternalName", "Midulive"
+      VALUE "LegalCopyright", "Based on Midulive by midudev. GPL-3.0-only"
+      VALUE "OriginalFilename", "Midulive.exe"
+      VALUE "ProductName", "Midulive"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#,
+        icon = resources.join("Midulive.ico").display().to_string().replace('\\', "\\\\"),
+    );
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("midulive.rc");
+    std::fs::write(&out, rc).expect("midulive.rc");
+    println!("cargo:rerun-if-changed={}", resources.join("Midulive.ico").display());
+    embed_resource::compile(&out, embed_resource::NONE).manifest_optional().unwrap();
 }

@@ -1,6 +1,6 @@
-//! Registro de la app: stderr y `~/Library/Logs/Midulive/midulive.log`.
+//! Registro de la app: stderr y `%LOCALAPPDATA%\Midulive\Logs\midulive.log`.
 //!
-//! Abierta desde el Finder, la app no tiene terminal: sin el archivo, una
+//! Abierta desde el Explorador, la app no tiene consola: sin el archivo, una
 //! reconexión, un fallo del codificador o un pánico (que en release cierra la
 //! app) no dejarían rastro para saber qué pasó en un directo.
 //!
@@ -61,7 +61,7 @@ fn log_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("MIDULIVE_LOG_DIR") {
         return Some(PathBuf::from(dir));
     }
-    Some(dirs::home_dir()?.join("Library/Logs/Midulive"))
+    Some(dirs::data_local_dir()?.join("Midulive").join("Logs"))
 }
 
 /// Ruta del registro, si se pudo abrir.

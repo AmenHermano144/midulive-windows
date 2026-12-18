@@ -1,20 +1,20 @@
 # Development
 
-Requires macOS 14 or later and stable Rust.
+Requires 64-bit Windows 10 (1903) or Windows 11, stable Rust with the `x86_64-pc-windows-msvc` toolchain and Visual Studio 2022 Build Tools (**Desktop development with C++**: the MSVC linker and the Windows SDK, whose `rc.exe` embeds the icon and version).
 
-```sh
-cargo run --release          # run
-cargo fast                   # incremental development build, then run ./target/debug/midulive
-cargo test                   # tests, including UI tests in a headless window (run them in debug)
-./scripts/bundle.sh          # build dist/Midulive.app, sign it and install it in /Applications
-./scripts/make-icon.py       # regenerate the pixel-art icon (resources/AppIcon.icns)
-./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
-./scripts/release.sh 0.2.0   # publish a release (see below)
+```powershell
+cargo run --release                         # run
+cargo fast                                  # incremental development build, then run .\target\debug\midulive.exe
+cargo test                                  # tests, including UI tests in a headless window (run them in debug)
+python scripts\make-icon.py                 # regenerate the pixel-art icon (resources\Midulive.ico, needs Pillow)
+.\scripts\licenses.ps1                      # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
+.\scripts\package.ps1                       # build dist\Midulive-X.Y.Z-windows-x64.zip
+.\scripts\release.ps1 0.5.0                 # publish a release (see below)
 ```
 
 `cargo fast` disables local ThinLTO only for the Midulive binary. It keeps the dev optimization level and leaves dependencies and release builds unchanged. Use the same command between edits to reuse the incremental cache.
 
-`bundle.sh` signs with the **Developer ID Application** certificate in your keychain, or else the first code-signing identity (or `MIDULIVE_SIGN_IDENTITY`), so macOS keeps camera, mic and screen permissions between builds. If Midulive is open, the new build is installed as soon as you quit it.
+Debug builds open a console window with the log; release builds are GUI-only and the command-line options (`--selftest`, `--import-obs`) attach to the console they're launched from.
 
 ## Platform credentials
 
@@ -26,83 +26,61 @@ MIDULIVE_YOUTUBE_CLIENT_ID=...
 MIDULIVE_YOUTUBE_CLIENT_SECRET=...
 ```
 
-Environment variables with the same names work too, at build time or at run time. If you create `.env.local` after a build, `touch build.rs`.
+Environment variables with the same names work too, at build time or at run time. If you create `.env.local` after a build, touch `build.rs`.
 
 - **Twitch**: register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) with client type **Public** (`http://localhost` works as redirect URL). Sign-in uses the OAuth device code flow.
 - **YouTube**: create an OAuth client of type **Desktop app** in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable **YouTube Data API v3** and add your account as a test user. The secret of a desktop client is not confidential. It can also be set in **Settings → Stream**. The live chat is polled (5 quota units per request, 10,000 a day by default): every 4 s while busy, up to 12 s when quiet.
 
 ## Releases
 
-```sh
-./scripts/release.sh 0.2.0       # build, sign, notarize and publish v0.2.0
-./scripts/release.sh --dry-run   # only build and zip the current version in dist/
+```powershell
+.\scripts\release.ps1 0.5.0       # build, (sign) and publish v0.5.0
+.\scripts\package.ps1             # only build and zip the current version in dist\
 ```
 
-Releases are built and signed on the maintainer's Mac. No signing certificate or notarization key is stored on GitHub, and no CI builds releases.
+`package.ps1` builds the release binary, copies it as `Midulive\Midulive.exe` with `LICENSE`, `NOTICE.md`, `TRADEMARKS.md` and `THIRD_PARTY_LICENSES.md`, and zips the folder as `dist\Midulive-X.Y.Z-windows-x64.zip` with its SHA-256 and the release notes grouped from the conventional commits since the previous tag. If `MIDULIVE_SIGN_CERT` names the thumbprint of a code-signing certificate in your store, the executable is signed with `signtool` (with an RFC 3161 timestamp) before zipping.
 
-`release.sh` commits `chore(release): v0.2.0` and runs `scripts/package.sh`, which signs the app with the hardened runtime, notarizes it and staples the ticket. It then pushes the commit with the tag `v0.2.0` and creates the GitHub release with `Midulive-X.Y.Z-macos-arm64.zip`, its SHA-256 and notes grouped from the conventional commits since the previous tag. Last, it points the Homebrew cask in [midudev/homebrew-tap](https://github.com/midudev/homebrew-tap) (`Casks/midulive.rb`) to the new version and its SHA-256. If anything fails before the push, it undoes the release commit.
-
-It needs, on that Mac:
-
-- The **Developer ID Application** certificate, with its private key, in the login keychain.
-- notarytool credentials in the keychain, saved once from an App Store Connect API key of the same team (the `.p8` can be deleted afterwards):
-
-  ```sh
-  xcrun notarytool store-credentials midulive --key AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <issuer-id>
-  ```
-
-  To use another profile name, set `MIDULIVE_NOTARY_PROFILE`.
-- `MIDULIVE_TWITCH_CLIENT_ID` in `.env.local` (see above), and `gh` signed in with push access to `midudev/homebrew-tap`.
-
-Without the certificate or the profile, `--dry-run` still builds an ad-hoc signed app, but `release.sh` refuses to publish it.
+`release.ps1` commits `chore(release): vX.Y.Z` (the version in `Cargo.toml`), runs `package.ps1`, pushes the commit with the tag and creates the GitHub release with the zip, its SHA-256 and the notes. It needs `gh` signed in with push access to the repository. If anything fails before the push, it undoes the release commit.
 
 ### How the app updates
 
-The installed app asks GitHub for the latest release when it opens and every 6 hours (**Settings → General → Check for updates**, or **Midulive → Check for Updates…**). If it's newer, an **Update** button shows up in the title bar. Clicking it (never while streaming or recording) downloads the zip, checks its SHA-256 and requires the app inside to be signed by the same Developer ID team and notarized by Apple, so neither GitHub nor the network can slip in another app. The app then quits and relaunches itself with `--finish-update`, which waits for it to close, swaps the new bundle into place in one atomic step (`renamex_np`) and opens it. The swap happens only after the app quits because macOS revokes the permissions of a running app whose bundle changes on disk. If the app can't be replaced from where it is (translocated or not writable), the button opens the release page instead.
+The packaged app (`Midulive.exe` inside its `Midulive` folder) asks GitHub for the latest release of `AmenHermano144/midulive-windows` when it opens and every 6 hours (**Settings → General → Check for updates**, or **⋯ → Check for Updates…**). If it's newer, an **Update** button shows up in the title bar. Clicking it (never while streaming or recording) downloads the zip, checks its SHA-256, extracts it next to the app (`.Midulive-update`, same volume) and requires the new `Midulive.exe` to carry the announced version in its version resource. If the running executable is Authenticode-signed, the new one must be signed by the same publisher, so a tampered release can't be installed even if its SHA-256 matches. Unsigned builds rely on HTTPS and the SHA-256.
 
-The profile remembers the last version that opened it (`last_version`). When a newer one opens it, the app reads the notes of every release in between from GitHub and shows them as a timeline, so skipping versions loses nothing. Profiles saved before that field existed count as coming from 0.4.0. Without network, it tries again the next time.
+The app then quits and a copy of the new executable relaunches with `--finish-update`. It waits for the app to close (Windows can't rename a folder while an executable inside it is running), swaps the two folders with three renames that roll back if one fails, and opens the new version. If the app's folder isn't writable (Program Files), the button opens the release page instead.
+
+The profile remembers the last version that opened it (`last_version`). When a newer one opens it, the app reads the notes of every release in between from GitHub and shows them as a timeline. Without network, it tries again the next time.
 
 The download and verification have a network test (`cargo test -- --ignored downloads_and_verifies_the_latest_release`), and `MIDULIVE_UPDATE_FROM` (see Diagnostics) rehearses the whole update against the latest release.
 
-## Website
-
-[`web/`](../web) is the site at [midu.live](https://midu.live): plain HTML, CSS and JS, served by a static-assets Cloudflare Worker ([`web/cloudflare.config.ts`](../web/cloudflare.config.ts)). Cloudflare's Git integration (Workers Builds) publishes it on every push to `main` that touches `web/`. Preview it with any static server and publish it by hand with:
-
-```sh
-cd web && npx cf deploy .   # set CLOUDFLARE_ACCOUNT_ID if your login has several accounts
-```
-
 ## Diagnostics
 
-The app logs to `~/Library/Logs/Midulive/midulive.log` (`MIDULIVE_LOG_DIR` to change it): streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
+The app logs to `%LOCALAPPDATA%\Midulive\Logs\midulive.log` (`MIDULIVE_LOG_DIR` to change it): the GPU and encoders it found, streams starting and stopping, every destination's connections and reconnections, adaptive bitrate changes, devices and captures that reopen, and the exact thread and location of a crash. `MIDULIVE_CONFIG_DIR` uses an alternative settings folder.
 
 `MIDULIVE_UPDATE_FROM=0.1.0` makes the app look for updates as if it were that version, to rehearse an update against the latest release.
 
 `MIDULIVE_FAULTS` simulates failures to rehearse recovery (seconds after each capture starts; each happens once): `screen-stop`, `camera-stall`, `mic-stall`.
 
-```sh
-open -n -a /Applications/Midulive.app --env MIDULIVE_FAULTS=screen-stop=15,camera-stall=20,mic-stall=25
+```powershell
+$env:MIDULIVE_FAULTS = "screen-stop=15,camera-stall=20,mic-stall=25"; .\Midulive.exe
 ```
 
 End-to-end test without the UI (composites, encodes, records and streams):
 
-```sh
+```powershell
 cargo run -- --selftest --secs 5 rtmp://127.0.0.1:1935/live
 cargo run -- --selftest --list    # detected displays, windows, cameras and microphones
-MIDULIVE_FRAME_TIMINGS=1 cargo run --release -- --selftest --1080p60 --secs 10   # per-frame timings
-cargo run --release -- --selftest --1080p60 --secs 20 --measure-metal --video clip.mp4 --image logo.png
+$env:MIDULIVE_FRAME_TIMINGS = 1; cargo run --release -- --selftest --1080p60 --secs 10   # per-frame timings
+cargo run --release -- --selftest --1080p60 --secs 20 --measure-gpu --video clip.mp4 --image logo.png
 cargo run --release -- --selftest --1080p60 --secs 12 --video clip.mp4 --reveal --transition
 ```
 
-For repeatable comparisons use the same local files, output settings and preview size. With `--measure-metal`, subtract two `metal` samples after warm-up. Divide the difference in `ns` by the elapsed seconds and by 1,000,000 to get compositor GPU ms/s, summed across canvases. `previews` counts scaled previews attached to program submissions. The regular CPU and memory samples cover the app process (one core = 100%, physical footprint in MiB), excluding separate WebKit processes. Use `--cover --remove-bg` with a video to exercise covered sources or `--browser-adaptive` with a browser source to exercise idle capture.
-
-The headless test requests a full-size preview. Direct previews add zero to `previews`. Metal timings exclude GPUI and WindowServer. Run `cargo test --locked gpui_displays_program` to check color bars and one-pixel lines through GPUI itself. Use `--reveal` to remove an opaque cover halfway through a recording and verify that the video resumes in sync with its audio.
+With `--measure-gpu`, the `gpu` samples add up the CPU time spent submitting compositor work (both canvases, in ns) and count the scaled previews. The regular CPU and memory samples cover the app process (one core = 100%, private bytes in MiB), excluding the separate WebView2 processes. Use `--cover --remove-bg` with a video to exercise covered sources. Use `--reveal` to remove an opaque cover halfway through a recording and verify that the video resumes in sync with its audio.
 
 Other selftest options include `--hevc`, `--software`, `--flv`, `--camera`, `--mic`, `--display`, `--window <id>`, `--video <path>`, `--browser <url>`, `--effects`, `--remove-bg`, `--vertical`, `--late-vertical`, `--preview-vertical`, `--transition`, `--chat <interval-ms>`, `--snapshot <file.png>`.
 
 Long-running tests:
 
-```sh
+```powershell
 cargo test --locked day_long_recording -- --ignored                        # 26 h of accelerated recording index
 cargo test --locked repeated_publications_release_native_sessions -- --ignored   # 50 stream/record start-stops
 cargo test --release ui_frame_costs -- --ignored --nocapture               # CPU per window repaint
@@ -110,14 +88,13 @@ cargo test --release ui_frame_costs -- --ignored --nocapture               # CPU
 
 ## How it stays light
 
-- Capture, compositing, preview and encoding share the same IOSurface buffers: video never goes through the CPU. The Metal compositor writes NV12, the format the encoder takes.
-- An unchanged scene isn't recomposited; a still web page doesn't count as a change.
-- Expensive work only exists while used: the vertical encoder, person segmentation and each web page. With no preview, stream or recording, screen capture drops to 1 fps and the camera eventually stops.
-- GPUI can display the BT.709 program buffer directly at 80% of its dimensions or larger. Smaller previews keep the compositor's downscale filter. See `vendor/gpui-pre-apple/MIDULIVE.md`. The preview pauses when the window is hidden. Eco mode caps updates at 30 fps. Window panels are cached views (see `vendor/gpui-pre/MIDULIVE.md`).
-- Both canvases share reduced textures on the same Metal queue. Live textures are keyed by frame publication because CoreVideo recycles surfaces. Covered videos with known duration can skip image decoding while their audio and clock keep running.
-- Image loads invalidate the scene on completion. Hidden rasters stay available for up to 180 seconds within 256 MiB. Under memory pressure the limits fall to 15 seconds and 32 MiB. Critical pressure releases all hidden images.
-- The chat keeps up to 512 cached files or 16 MiB of compressed data, whichever comes first. Highlights and pending alerts can temporarily exceed that budget. Chat sources share unchanged message content and reuse column buffers of matching dimensions.
-- Text, countdowns and chat messages are rasterized with CoreGraphics, off the compositing thread.
+- One Direct3D 11 device (multithread-protected) is shared by capture, compositing, scaling and encoding: screen frames are copied GPU to GPU, the compositor writes NV12 into textures with a render target per plane, and the hardware encoders read those textures through the Media Foundation DXGI device manager. Video never goes through the CPU except the preview, which is rendered at its on-screen size and read back once per frame on the compositing thread.
+- An unchanged scene isn't recomposited. Windows.Graphics.Capture and the WebView2 visual capture only deliver frames when their content changes.
+- Expensive work only exists while used: the vertical encoder, person segmentation and each web page. With no preview, stream or recording, screen capture drops to 1 fps and the camera eventually stops (its light goes off).
+- Both canvases share the reduced copies of strongly downscaled textures. Live textures are keyed by frame publication because the pools recycle textures. Covered videos with known duration can skip image decoding while their audio and clock keep running.
+- Image loads (decoded with WIC and uploaded to the GPU off the compositing thread) invalidate the scene on completion. Hidden rasters stay available for up to 180 seconds within 256 MiB. When the system's memory load passes 85 % the limits fall to 15 seconds and 32 MiB, and above 95 % all hidden images are released.
+- The chat keeps up to 512 cached files or 16 MiB of compressed data, whichever comes first. Chat sources share unchanged message content and reuse column buffers of matching dimensions.
+- Text, countdowns and chat messages are laid out with DirectWrite and drawn with Direct2D in memory, off the compositing thread for the chat column.
 - Own RTMP/RTMPS client and MP4/FLV muxers, no ffmpeg. Each destination writes straight from the shared packet buffer.
 - Chat clients and dropped destinations sleep until there is something to do.
 
@@ -129,25 +106,36 @@ src/
   i18n.rs              English / Spanish UI text
   engine/
     core.rs            compositing thread (two canvases, transitions), encoding, adaptive bitrate, stats
-    compositor.rs      Metal → NV12 compositing (masks, borders, shadows, person cutout)
-    segment.rs         background removal with Vision
-    browser.rs         browser source (offscreen WKWebView)
-    devices.rs         ScreenCaptureKit (screen, window, audio) and AVFoundation (camera, mic)
-    video_encoder.rs   VideoToolbox (H.264 / HEVC)
+    compositor.rs      scene → layers, image cache, chat and alert cards (rendered by platform::render)
+    segment.rs         background removal (platform::ml)
+    browser.rs         browser source (platform::web)
+    devices.rs         screens, windows, computer audio, cameras and microphones
+    media.rs           video file player
+    video_encoder.rs   H.264 / HEVC sessions, keyframe clock, recovery
     enhanced.rs        Twitch Enhanced Broadcasting (multitrack Enhanced RTMP)
-    audio.rs           mixer and AAC (AudioToolbox)
+    audio.rs           mixer and AAC
     rtmp.rs, flv.rs    RTMP(S) client, FLV / AMF0
     output.rs          multistream fan-out with reconnection
     recorder.rs        MP4 / FLV recording
   twitch/              OAuth (device code), Helix API, IRC chat, chat commands
   youtube/             OAuth (PKCE, local port), Data API, chat polling
   ui/                  GPUI interface
-vendor/gpui-pre/       GPUI 0.3.12 with performance patches (see its MIDULIVE.md)
-vendor/gpui-pre-apple/ GPUI Metal renderer with BT.709 support
-crates/platform/       safe wrappers over macOS frameworks: all `unsafe` FFI lives here
+vendor/gpui-pre/       GPUI 0.3.12 with performance patches and the Windows manifest (see its MIDULIVE.md)
+crates/platform/       safe wrappers over Windows APIs: all `unsafe` FFI lives here
+  d3d.rs, frame.rs     shared Direct3D 11 device, GPU/CPU frames and pools
+  render.rs            compositor shaders (HLSL), box reduction, NV12 scaling
+  capture.rs           Windows.Graphics.Capture (displays, windows)
+  audio.rs, camera.rs  WASAPI capture and loopback, Media Foundation cameras
+  media.rs             Media Foundation file reader (hardware decoding)
+  encode.rs, aac.rs    Media Foundation H.264 / HEVC and AAC encoders
+  draw.rs              DirectWrite / Direct2D / WIC
+  web.rs               WebView2 composition hosting captured with WGC
+  ml.rs                person segmentation with Windows ML
+  input.rs, net.rs     global mouse buttons, WSAPoll
+  process.rs, fs.rs, sysinfo.rs, trust.rs   process, files, GPU counters, version and signatures
 ```
 
-The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (C calls, Objective-C methods `objc2` doesn't cover yet, delegates, `CVPixelBuffer` memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p midulive-platform -- -W clippy::undocumented_unsafe_blocks`).
+The app crate has no `unsafe` code: `src/main.rs` declares `#![forbid(unsafe_code)]`. Everything that needs it (Win32, COM and WinRT calls, callbacks, mapped GPU memory) lives in `crates/platform`, with a `SAFETY` comment on every block (`cargo clippy -p midulive-platform -- -W clippy::undocumented_unsafe_blocks`).
 
 ## Translations
 
@@ -155,4 +143,4 @@ Every visible string carries both languages next to the code that uses it: `tr("
 
 ## Third-party licenses
 
-[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app, the Lucide icons (ISC) and the trademark notice for platform logos. `bundle.sh` copies it into the app. Regenerate it with `./scripts/licenses.sh` (needs `cargo install --locked cargo-about --features cli`). The two GPUI crates in `vendor/` use Apache-2.0. Each has a `MIDULIVE.md` describing the local changes.
+[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) lists the licenses of every Rust crate in the app, the Lucide icons (ISC) and the trademark notice for platform logos. `package.ps1` copies it next to the executable. Regenerate it with `.\scripts\licenses.ps1` (needs `cargo install --locked cargo-about --features cli`). The GPUI crate in `vendor/` uses Apache-2.0 and has a `MIDULIVE.md` describing the local changes.

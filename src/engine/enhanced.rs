@@ -310,8 +310,8 @@ fn plan(config: Config, user_key: &str, canvases: &[CanvasInfo]) -> Result<Plan>
     Ok(Plan { server: server.to_string(), key, tracks, warning })
 }
 
-/// Tipo de codificador que pide Twitch → el de VideoToolbox equivalente. Sólo los de
-/// VideoToolbox (o el códec a secas): un x264 no se puede cumplir por hardware.
+/// Tipo de codificador que pide Twitch → el de Media Foundation equivalente. Sólo los de
+/// Media Foundation (o el códec a secas): un x264 no se puede cumplir por hardware.
 fn encoder_kind(requested: &str) -> Option<EncoderKind> {
     let t = requested.to_ascii_lowercase();
     let codec = match t.strip_prefix("com.apple.videotoolbox.videoencoder.") {
@@ -500,7 +500,7 @@ mod tests {
         assert!(plan(config, "k", &canvases()).is_err());
         let mut config: Config = serde_json::from_str(DUAL).unwrap();
         config.encoder_configurations[0].kind = "obs_x264".into();
-        assert!(plan(config, "k", &canvases()).is_err(), "sólo codificadores por hardware de VideoToolbox");
+        assert!(plan(config, "k", &canvases()).is_err(), "sólo codificadores por hardware de Media Foundation");
     }
 
     #[test]

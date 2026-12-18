@@ -81,6 +81,12 @@ type OutputFn = Box<dyn Fn(Result<Packet<'_>, i32>) + Send + Sync>;
 /// Frames que esperan a que el MFT los pida. Con el compositor a 60 fps son
 /// 50 ms de margen: si se llena, el codificador no da abasto.
 const QUEUE_LIMIT: usize = 3;
+/// Intentos de abrir una sesión por hardware y espera entre ellos.
+const SESSION_ATTEMPTS: u32 = 4;
+const SESSION_RETRY: Duration = Duration::from_millis(250);
+/// Lo que `encode` espera, como mucho, a que haya sitio en la cola (sólo pasa
+/// con la GPU saturada: es mejor retrasar un tick que perder el frame).
+const QUEUE_WAIT: Duration = Duration::from_millis(100);
 /// Frames entregados al MFT cuya textura se retiene hasta que sale su paquete.
 const IN_FLIGHT_LIMIT: usize = 32;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -319,38 +325,48 @@ impl VideoEncoder {
         if !crate::com::media_foundation() {
             return Err("Media Foundation no está disponible".into());
         }
-        let candidates = enumerate(o.codec, o.hardware);
-        if candidates.is_empty() {
-            return Err(match (o.codec, o.hardware) {
-                (Codec::Hevc, false) => "no hay codificador HEVC por software".into(),
-                (codec, true) => format!("no hay codificador {codec:?} por hardware"),
-                (codec, false) => format!("no hay codificador {codec:?} por software"),
-            });
-        }
         let mut output: Option<OutputFn> = Some(Box::new(output));
         let mut errors = Vec::new();
-        for activate in candidates {
-            let name = friendly_name(&activate);
-            match open(o, activate, &name) {
-                Ok(shared) => {
-                    let output = output.take().ok_or("codificador ya creado")?;
-                    let shared = Arc::new(Shared { output, ..shared });
-                    let worker = shared.clone();
-                    let thread = std::thread::Builder::new()
-                        .name("midulive.encoder".into())
-                        .spawn(move || {
-                            crate::com::ensure_mta();
-                            if worker.asynchronous { event_loop(&worker) } else { sync_loop(&worker) }
-                        })
-                        .map_err(|e| format!("no se pudo crear el hilo del codificador: {e}"))?;
-                    log::info!("Codificador {:?} {}: {name}", o.codec, if o.hardware { "por hardware" } else { "por software" });
-                    return Ok(Self { shared, thread: Some(thread), name, hardware: o.hardware });
-                }
-                Err((activate, e)) => {
-                    log::warn!("No se pudo abrir {name}: {e}");
-                    // SAFETY: suelta el MFT que se llegó a crear (o nada).
-                    let _ = unsafe { activate.ShutdownObject() };
-                    errors.push(format!("{name}: {e}"));
+        // Los drivers limitan las sesiones simultáneas por GPU y sueltan las
+        // cerradas con algo de retraso: al reiniciar un directo enseguida, el
+        // primer intento puede fallar aunque el siguiente ya funcione.
+        let attempts = if o.hardware { SESSION_ATTEMPTS } else { 1 };
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                std::thread::sleep(SESSION_RETRY);
+            }
+            let candidates = enumerate(o.codec, o.hardware);
+            if candidates.is_empty() {
+                return Err(match (o.codec, o.hardware) {
+                    (Codec::Hevc, false) => "no hay codificador HEVC por software".into(),
+                    (codec, true) => format!("no hay codificador {codec:?} por hardware"),
+                    (codec, false) => format!("no hay codificador {codec:?} por software"),
+                });
+            }
+            errors.clear();
+            for activate in candidates {
+                let name = friendly_name(&activate);
+                match open(o, activate, &name) {
+                    Ok(shared) => {
+                        let output = output.take().ok_or("codificador ya creado")?;
+                        let shared = Arc::new(Shared { output, ..shared });
+                        let worker = shared.clone();
+                        let thread = std::thread::Builder::new()
+                            .name("midulive.encoder".into())
+                            .spawn(move || {
+                                crate::com::ensure_mta();
+                                if worker.asynchronous { event_loop(&worker) } else { sync_loop(&worker) }
+                            })
+                            .map_err(|e| format!("no se pudo crear el hilo del codificador: {e}"))?;
+                        log::info!("Codificador {:?} {}: {name}", o.codec, if o.hardware { "por hardware" } else { "por software" });
+                        return Ok(Self { shared, thread: Some(thread), name, hardware: o.hardware });
+                    }
+                    Err((activate, e)) => {
+                        log::warn!("No se pudo abrir {name} (intento {}): {e}", attempt + 1);
+                        // SAFETY: suelta el MFT que se llegó a crear (o nada).
+                        let _ = unsafe { activate.ShutdownObject() };
+                        errors.push(format!("{name}: {e}"));
+                    }
                 }
             }
         }
@@ -387,8 +403,16 @@ impl VideoEncoder {
             state.need_input -= 1;
             return shared.submit(&mut state, pending).map_err(|e| shared.fail(e));
         }
-        if state.queue.len() >= QUEUE_LIMIT {
-            return Err(MF_E_NOTACCEPTING.0);
+        // Un codificador momentáneamente ocupado (un keyframe grande) suele
+        // liberar sitio enseguida: se espera como mucho un frame antes de rechazarlo.
+        let deadline = Instant::now() + QUEUE_WAIT;
+        while state.queue.len() >= QUEUE_LIMIT {
+            if shared.changed.wait_until(&mut state, deadline).timed_out() && state.queue.len() >= QUEUE_LIMIT {
+                return Err(MF_E_NOTACCEPTING.0);
+            }
+            if state.closing || state.finished {
+                return Err(MF_E_SHUTDOWN.0);
+            }
         }
         state.queue.push_back(pending);
         shared.changed.notify_all();

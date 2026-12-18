@@ -922,14 +922,19 @@ mod tests {
 
     fn visible_windows_of_process() -> usize {
         use windows::Win32::Foundation::{HWND, LPARAM};
-        use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
+        use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible};
         unsafe extern "system" fn each(hwnd: HWND, data: LPARAM) -> windows_core::BOOL {
-            // SAFETY: `data` es el puntero a la tupla local de abajo, viva durante EnumWindows.
+            // SAFETY: `data` es el puntero a la tupla local de abajo, viva durante
+            // EnumWindows; el nombre de la clase se lee en un búfer local.
             unsafe {
                 let (pid, count) = &mut *(data.0 as *mut (u32, usize));
                 let mut owner = 0u32;
                 GetWindowThreadProcessId(hwnd, Some(&mut owner));
-                if owner == *pid && IsWindowVisible(hwnd).as_bool() {
+                let mut class = [0u16; 64];
+                let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+                // Sólo las de las páginas: otras pruebas del proceso abren ventanas propias.
+                let ours = matches!(String::from_utf16_lossy(&class[..len]).as_str(), "MiduliveWebHost" | "Chrome_WidgetWin_0" | "Chrome_WidgetWin_1");
+                if owner == *pid && ours && IsWindowVisible(hwnd).as_bool() {
                     *count += 1;
                 }
             }

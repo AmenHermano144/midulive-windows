@@ -96,9 +96,9 @@ fn stream_shortcut_starts_and_stops_the_broadcast(cx: &mut TestAppContext) {
 
     let mut cx = VisualTestContext::from_window(handle, cx);
     cx.simulate_keystrokes("cmd-shift-s");
-    main.read_with(&cx, |m, _| assert!(m.engine.is_streaming(), "⇧⌘S debe iniciar la transmisión"));
+    main.read_with(&cx, |m, _| assert!(m.engine.is_streaming(), "Ctrl+Mayús+S debe iniciar la transmisión"));
     cx.simulate_keystrokes("cmd-shift-s");
-    main.read_with(&cx, |m, _| assert!(!m.engine.is_streaming(), "⇧⌘S de nuevo la detiene"));
+    main.read_with(&cx, |m, _| assert!(!m.engine.is_streaming(), "Ctrl+Mayús+S de nuevo la detiene"));
     main.update(&mut cx, |m, _| m.engine.shutdown());
 }
 

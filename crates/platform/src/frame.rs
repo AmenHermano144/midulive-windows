@@ -113,12 +113,18 @@ impl Drop for Frame {
             gpu.recycle_upload(surface);
         }
         let Some(storage) = self.storage.take() else { return };
-        if let Some(pool) = self.pool.as_ref().and_then(Weak::upgrade) {
+        let Some(pool) = self.pool.as_ref().and_then(Weak::upgrade) else { return };
+        let surplus = {
             let mut free = pool.free.lock();
             if free.len() < 8 {
                 free.push(storage);
+                None
+            } else {
+                Some(storage)
             }
-        }
+        };
+        // Fuera del cerrojo de la reserva: soltar una textura puede esperar al dispositivo.
+        drop(surplus);
     }
 }
 
@@ -408,7 +414,8 @@ impl BufferPool {
 
     /// Suelta las imágenes libres que guarda la reserva.
     pub fn release_unused(&self) {
-        self.shared.free.lock().clear();
+        let free = std::mem::take(&mut *self.shared.free.lock());
+        drop(free);
     }
 
     fn storage(&self) -> Option<Storage> {
