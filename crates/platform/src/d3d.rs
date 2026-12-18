@@ -383,7 +383,15 @@ impl Surface {
             MiscFlags: 0,
         };
         let mut surface = Self { textures: [None, None], srv: [None, None], rtv: [None, None], fourcc, width, height };
-        if nv12 && usage == SurfaceUse::Render && gpu.nv12_targets && width % 2 == 0 && height % 2 == 0 {
+        // NV12 en una sola textura (la que leen y escriben los MFT de vídeo) si
+        // el driver la admite: como destino de render o como copia de un frame
+        // decodificado. Si no, dos texturas (R8 + R8G8).
+        let native = match usage {
+            SurfaceUse::Render => gpu.nv12_targets,
+            SurfaceUse::Copy => gpu.device3.is_some(),
+            SurfaceUse::Upload => false,
+        };
+        if nv12 && native && width % 2 == 0 && height % 2 == 0 {
             let device3 = gpu.device3.as_ref()?;
             let tex = create_texture(&gpu.device, &desc(DXGI_FORMAT_NV12, width, height, bind), None)?;
             for (plane, format) in [(0u32, DXGI_FORMAT_R8_UNORM), (1, DXGI_FORMAT_R8G8_UNORM)] {
@@ -404,7 +412,9 @@ impl Surface {
                 // SAFETY: descripciones locales válidas para un plano de la textura NV12.
                 unsafe {
                     device3.CreateShaderResourceView1(&tex, Some(&srv_desc), Some(&mut srv)).ok()?;
-                    device3.CreateRenderTargetView1(&tex, Some(&rtv_desc), Some(&mut rtv)).ok()?;
+                    if usage == SurfaceUse::Render {
+                        device3.CreateRenderTargetView1(&tex, Some(&rtv_desc), Some(&mut rtv)).ok()?;
+                    }
                 }
                 surface.srv[plane as usize] = srv.and_then(|v| v.cast().ok());
                 surface.rtv[plane as usize] = rtv.and_then(|v| v.cast().ok());
@@ -470,6 +480,17 @@ impl Surface {
         let ctx = gpu.context();
         // SAFETY: misma descripción (lo garantiza quien llama con el tamaño del frame).
         unsafe { ctx.CopyResource(tex, source) };
+    }
+
+    /// Copia en la GPU un subrecurso de otra textura del mismo tamaño y formato
+    /// (los decodificadores entregan frames de un array de texturas).
+    pub fn copy_subresource_from(&self, gpu: &Gpu, source: &ID3D11Texture2D, subresource: u32) {
+        let Some(tex) = &self.textures[0] else { return };
+        let region = D3D11_BOX { left: 0, top: 0, front: 0, right: self.width, bottom: self.height, back: 1 };
+        let ctx = gpu.context();
+        // SAFETY: mismo formato y la caja cabe en el origen (lo garantiza quien
+        // llama con el tamaño del frame); `subresource` existe en `source`.
+        unsafe { ctx.CopySubresourceRegion(tex, 0, 0, 0, 0, source, subresource, Some(&region)) };
     }
 
     /// Copia parte de `source` (desde `(x, y)`) en esta superficie.

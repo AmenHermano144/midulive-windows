@@ -78,9 +78,9 @@ impl ScreenStream {
         true
     }
 
-    /// Última llamada de WGC (`now_ns`-like: nanosegundos desde un origen fijo
-    /// del proceso), traiga frame nuevo o no. 0 si aún no ha llegado ninguno.
-    pub fn last_frame_ns(&self) -> u64 {
-        0
+    /// Cuándo llegó el último frame (WGC sólo entrega frames cuando cambia la
+    /// imagen: una pantalla quieta no manda nada). `None` si aún no ha llegado ninguno.
+    pub fn last_frame(&self) -> Option<Instant> {
+        None
     }
 }
