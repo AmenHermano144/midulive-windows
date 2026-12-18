@@ -1677,6 +1677,8 @@ pub struct Config {
     pub youtube: Option<YouTubeAccount>,
     /// Cliente OAuth de Google con el que se inicia sesión en YouTube.
     pub youtube_client: YouTubeClient,
+    /// Client ID de la aplicación de Twitch, pegado en Ajustes → Emisión.
+    pub twitch_client_id: String,
     /// Botones extra del ratón asignados en Ajustes → Ratón. Funcionan aunque
     /// la app esté en segundo plano.
     pub mouse_buttons: Vec<MouseBinding>,
@@ -1823,6 +1825,7 @@ impl Default for Config {
             twitch: None,
             youtube: None,
             youtube_client: YouTubeClient::default(),
+            twitch_client_id: String::new(),
             mouse_buttons: Vec::new(),
             hide_notifications: true,
             check_updates: true,

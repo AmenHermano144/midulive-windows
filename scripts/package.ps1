@@ -15,9 +15,9 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select
 $zip = "dist\Midulive-$version-windows-x64.zip"
 $notes = 'dist\release-notes.md'
 
-# Sin Client ID de Twitch la app publicada no podría iniciar sesión en Twitch.
+# Sin Client ID de Twitch integrado, cada usuario pega el de su aplicación en Ajustes → Emisión.
 $hasTwitch = $env:MIDULIVE_TWITCH_CLIENT_ID -or ((Test-Path .env.local) -and (Select-String -Path .env.local -Pattern '^MIDULIVE_TWITCH_CLIENT_ID=.+' -Quiet))
-if (-not $hasTwitch) { throw 'falta MIDULIVE_TWITCH_CLIENT_ID (en el entorno o en .env.local)' }
+if (-not $hasTwitch) { Write-Warning 'Sin MIDULIVE_TWITCH_CLIENT_ID: el Client ID de Twitch se pedirá en Ajustes → Emisión.' }
 
 cargo build --release --locked
 if ($LASTEXITCODE -ne 0) { throw 'la compilación falló' }

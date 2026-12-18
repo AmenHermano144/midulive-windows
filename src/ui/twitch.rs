@@ -163,7 +163,7 @@ impl Twitch {
         self.window = Some(window);
         let Some(account) = account else { return };
         let user = api::User { id: account.user_id, login: account.login, display_name: account.display_name };
-        let Some(client_id) = twitch::client_id() else {
+        let Some(client_id) = self.client_id(cx) else {
             // Sin Client ID no se puede usar la sesión guardada: se ofrece volver a conectar.
             self.user = Some(user);
             self.expired = true;
@@ -311,12 +311,21 @@ impl Twitch {
 
     // ----- inicio de sesión -----
 
+    fn client_id(&self, cx: &App) -> Option<String> {
+        twitch::client_id(&self.main.upgrade()?.read(cx).config.twitch_client_id)
+    }
+
+    /// Si Ajustes debe pedir el Client ID. Con la sesión abierta no: sus tokens
+    /// sólo valen con la aplicación que los creó.
+    pub fn asks_client(&self) -> bool {
+        twitch::built_in().is_none()
+            && (self.user.is_none() || self.expired)
+            && matches!(self.login, Login::Idle | Login::Failed(_))
+    }
+
     pub fn begin_login(&mut self, cx: &mut Context<Self>) {
-        let Some(client_id) = twitch::client_id() else {
-            self.login = Login::Failed(
-                tr("Falta el Client ID de Twitch (MIDULIVE_TWITCH_CLIENT_ID).", "Twitch Client ID missing (MIDULIVE_TWITCH_CLIENT_ID).")
-                    .into(),
-            );
+        let Some(client_id) = self.client_id(cx) else {
+            self.login = Login::Failed(tr("Falta el Client ID de Twitch.", "Twitch Client ID missing.").into());
             cx.notify();
             return;
         };
@@ -898,15 +907,15 @@ fn apply_stream_key(m: &mut MainView, key: String, enable: bool) -> bool {
 pub fn settings_block(twitch: &Entity<Twitch>, main: &Entity<MainView>, cx: &App) -> AnyElement {
     let t = twitch.read(cx);
     let muted = cx.theme().muted_foreground;
-    if twitch::client_id().is_none() {
+    if t.client_id(cx).is_none() {
         return div()
             .text_xs()
             .text_color(muted)
             .child(tr(
-                "Para iniciar sesión con Twitch hace falta el Client ID de una aplicación registrada en \
-                 dev.twitch.tv/console (tipo de cliente «Público»), en MIDULIVE_TWITCH_CLIENT_ID o, al compilar, en .env.local.",
-                "Signing in with Twitch requires the Client ID of an app registered at \
-                 dev.twitch.tv/console (client type “Public”), in MIDULIVE_TWITCH_CLIENT_ID or, at build time, in .env.local.",
+                "Para iniciar sesión con Twitch, registra una aplicación en dev.twitch.tv/console (tipo de cliente \
+                 «Público»; como URL de redirección vale http://localhost) y pega aquí arriba su Client ID.",
+                "To sign in with Twitch, register an app at dev.twitch.tv/console (client type “Public”; \
+                 http://localhost works as redirect URL) and paste its Client ID above.",
             ))
             .into_any_element();
     }

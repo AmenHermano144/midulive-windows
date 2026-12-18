@@ -47,7 +47,7 @@ Turn it on in **Settings → Video** (1080×1920, 720×1280 or 4:5). It has its 
 
 ## Twitch
 
-- **Connect to Twitch** (Settings → Stream → Twitch) opens the browser to authorize Midulive; no password is ever typed in the app. The stream key, chat and stream info (title, category, tags, language) appear in the side panel.
+- **Connect to Twitch** (Settings → Stream → Twitch) opens the browser to authorize Midulive. If your build has no Twitch app built in, first paste the **Client ID** of an app you registered at [dev.twitch.tv/console](https://dev.twitch.tv/console/apps) (client type **Public**, `http://localhost` as redirect URL) in the field above the button; no password is ever typed in the app. The stream key, chat and stream info (title, category, tags, language) appear in the side panel.
 - **Enhanced Broadcasting**: Twitch picks the qualities it wants for your PC; Midulive encodes them all on the graphics card and sends them over one connection. With **Dual Format** it also sends the vertical canvas.
 - **Test mode**: Twitch receives the stream (Enhanced Broadcasting included) but doesn't publish it or notify followers. Check the result in Twitch Inspector.
 - Chat moderation commands (`/ban`, `/slow`, `/raid`…) autocomplete as you type.
