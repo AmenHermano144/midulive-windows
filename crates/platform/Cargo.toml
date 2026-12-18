@@ -16,7 +16,6 @@ parking_lot = "0.13.0"
 windows-core = "0.62"
 windows-numerics = "0.3"
 webview2-com = "0.39"
-windows-numerics = "0.3"
 
 [dependencies.windows]
 version = "0.62"
@@ -58,7 +57,12 @@ features = [
     "Win32_Media_KernelStreaming",
     "Win32_Media_MediaFoundation",
     "Win32_Media_Multimedia",
+    "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",

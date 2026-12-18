@@ -9,7 +9,7 @@ use crate::config::{
     RateControl,
     RecordCodec, RecordQuality, VERTICAL_RESOLUTIONS, YouTubeClient,
 };
-use crate::engine::devices::{self, DeviceInfo};
+use crate::engine::devices::DeviceInfo;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -445,10 +445,8 @@ pub fn mic_choices(
     let mut out = vec![(default, None)];
     out.extend(mics.iter().map(|d| (d.name.clone(), Some(d.id.clone()))));
     if !out.iter().any(|(_, id)| id == current) {
-        let name = current
-            .as_deref()
-            .and_then(devices::name_from_unique_id)
-            .unwrap_or_else(|| tr("Micrófono", "Microphone").into());
+        // Windows no guarda el nombre en el id del dispositivo.
+        let name = tr("Micrófono", "Microphone");
         out.push((trf!("{name} (no conectado)", "{name} (not connected)"), current.clone()));
     }
     out
@@ -1460,7 +1458,6 @@ impl SettingsView {
         let missing_permission = (learning || !bindings.is_empty()) && !::platform::input::has_permission();
         let language = m.config.ui.language;
         let languages = crate::i18n::Language::ALL.iter().map(|l| (l.label().to_string(), *l)).collect();
-        let hide_notifications = m.config.hide_notifications;
         let check_updates = m.config.check_updates;
         v_flex()
             .gap_6()
@@ -1471,17 +1468,6 @@ impl SettingsView {
                         tr("Idioma", "Language"),
                         None,
                         choice("language", main, languages, language, false, |m, l, cx| m.set_language(l, cx)),
-                        cx,
-                    ),
-                    row(
-                        tr("Ocultar las notificaciones", "Hide notifications"),
-                        Some(tr(
-                            "Los avisos de macOS no salen en el directo ni en las grabaciones al capturar la pantalla. Tú los sigues viendo.",
-                            "macOS notifications stay out of your stream and recordings when you capture the screen. You still see them.",
-                        )),
-                        Switch::new("hide-notifications")
-                            .checked(hide_notifications)
-                            .on_change(on(main, |m, on: &bool, _, cx| m.set_hide_notifications(*on, cx))),
                         cx,
                     ),
                     row(

@@ -127,14 +127,13 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
             .detach();
         }
         NewSource::Display | NewSource::Window | NewSource::Camera => {
-            if kind != NewSource::Camera && !devices::screen_permission() {
-                devices::request_screen_permission();
+            if kind != NewSource::Camera && !::platform::capture::supported() {
                 window.push_notification(
                     Notification::warning(tr(
-                        "Activa Midulive en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema, y vuelve a abrir la app.",
-                        "Turn on Midulive in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app.",
+                        "Esta versión de Windows no permite capturar pantallas ni ventanas: hace falta Windows 10 (versión 1903) o posterior.",
+                        "This version of Windows can't capture screens or windows: Windows 10 (version 1903) or later is required.",
                     ))
-                    .title(tr("Falta el permiso de grabación de pantalla", "Screen recording permission missing"))
+                    .title(tr("Captura de pantalla no disponible", "Screen capture unavailable"))
                     .autohide(false),
                     cx,
                 );

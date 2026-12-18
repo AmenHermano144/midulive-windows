@@ -18,9 +18,9 @@ pub fn ensure_mta() {
     // mantiene vivo durante todo el proceso.
     static KEEP_ALIVE: OnceLock<()> = OnceLock::new();
     KEEP_ALIVE.get_or_init(|| {
-        // SAFETY: salida local; la cookie no se libera nunca a propósito.
-        if let Ok(cookie) = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() } {
-            std::mem::forget(cookie);
+        // SAFETY: sin punteros propios; la cookie no se libera nunca a propósito.
+        if let Err(e) = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() } {
+            log::warn!("COM: no se pudo mantener vivo el MTA: {e}");
         }
     });
     COM_READY.with(|ready| {

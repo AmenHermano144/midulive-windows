@@ -1,7 +1,6 @@
-//! Utilidades comunes sobre CoreFoundation / CoreVideo.
+//! Utilidades comunes: imágenes, reloj de vídeo y esperas cancelables.
 
-pub use platform::cf::{as_cfdict, dict, set_bool};
-pub use platform::cv::{BufferPool, ColorMatrix, PixelBuffer};
+pub use platform::frame::{BufferPool, ColorMatrix, PixelBuffer};
 
 /// Rejilla común de presentación. Calcula cada límite desde el origen para que
 /// 60 fotogramas duren exactamente un segundo, también tras horas de emisión.
@@ -42,13 +41,12 @@ pub fn now_ns() -> u64 {
 /// ¿La imagen es negra (o casi)? Muestrea una rejilla de 48×27 puntos del plano
 /// de luma (NV12) o de los colores (BGRA): barato, sólo para avisos.
 pub fn is_black(frame: &PixelBuffer) -> bool {
-    use objc2_core_video::kCVPixelFormatType_32BGRA;
     let (w, h) = (frame.width(), frame.height());
     if w == 0 || h == 0 {
         return false;
     }
     let planar = frame.is_planar();
-    if !planar && frame.pixel_format() != kCVPixelFormatType_32BGRA {
+    if !planar && frame.pixel_format() != platform::frame::BGRA {
         return false;
     }
     let Some(lock) = frame.lock_read() else { return false };

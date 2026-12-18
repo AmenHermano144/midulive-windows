@@ -271,9 +271,6 @@ impl PixelBuffer {
         self.0.surface()
     }
 
-    pub(crate) fn matrix(&self) -> ColorMatrix {
-        self.0.matrix
-    }
 }
 
 /// Ver [`PixelBuffer::downgrade`].

@@ -7,7 +7,7 @@
 
 use super::audio::{Mixer, SAMPLE_RATE};
 use super::capture::{CaptureKey, FrameSlot, MaskedSlot};
-use super::compositor::{Compositor, MetalResources, SourceFrame, Target};
+use super::compositor::{Compositor, GpuResources, SourceFrame, Target};
 use super::enhanced::{EnhancedState, Interleaver};
 use super::flv::{self, MediaPacket, StreamInfo};
 use super::gpu::{EncoderStatus, GpuSampler, GpuStats, Renderer};
@@ -50,7 +50,7 @@ impl Hub {
         if let Some(interleaver) = &self.interleaver
             && pkt.kind != flv::PacketKind::Script
         {
-            // Se conserva el orden también cuando AAC y VideoToolbox llaman desde hilos distintos.
+            // Se conserva el orden también cuando AAC y Media Foundation llaman desde hilos distintos.
             let mut interleaver = interleaver.lock();
             let late_video = |track| {
                 if let Some(output) = self.broadcaster.read().as_ref() {
@@ -344,7 +344,7 @@ pub enum FrameHealth {
 }
 
 /// Se publica al cambiar los codificadores. El hilo de composición sólo lee
-/// esta instantánea mientras se prepara otra sesión de VideoToolbox.
+/// esta instantánea mientras se prepara otra sesión de Media Foundation.
 struct RenderSession {
     encoders: enhanced_session::CanvasEncoders,
     started: Instant,
@@ -387,7 +387,7 @@ struct Inner {
     chat_rects: Mutex<[Option<(f32, f32, f32, f32)>; 2]>,
     mixer: Arc<Mixer>,
     /// Serializa la creación y precalentamiento de codificadores fuera de `session.lock()`
-    /// para que `Engine::stats()` en la UI nunca espere a VideoToolbox.
+    /// para que `Engine::stats()` en la UI nunca espere a Media Foundation.
     pipeline_init: Mutex<()>,
     session: Mutex<Option<Session>>,
     render_session: Mutex<Option<Arc<RenderSession>>>,
@@ -450,7 +450,7 @@ impl Inner {
             started: s.started,
         }));
         let previous = std::mem::replace(&mut *self.render_session.lock(), next);
-        // El último Arc puede drenar VideoToolbox al soltarse, fuera del cerrojo de render.
+        // El último Arc puede drenar Media Foundation al soltarse, fuera del cerrojo de render.
         drop(previous);
     }
 
@@ -591,8 +591,6 @@ impl Engine {
     /// Crea el motor y arranca el hilo de composición. Devuelve también el canal
     /// que avisa a la UI de que hay un frame de preview nuevo.
     pub fn new(config: &Config) -> (Self, async_channel::Receiver<()>) {
-        // Antes de abrir ninguna captura: la primera ya sale sin los avisos.
-        super::devices::set_hide_notifications(config.hide_notifications);
         let (preview_tx, preview_rx) = async_channel::bounded(1);
         let vertical = config.vertical.enabled.then_some((config.vertical.width, config.vertical.height));
         let inner = Arc::new(Inner {
@@ -634,7 +632,7 @@ impl Engine {
             renderer: Mutex::new(Renderer::Pending),
             enhanced: enhanced_session::Shared::default(),
         });
-        // VideoToolbox puede tardar en aplicar un bitrate. El compositor sólo
+        // Media Foundation puede tardar en aplicar un bitrate. El compositor sólo
         // avisa al hilo de control y nunca espera a que termine ese ajuste.
         let (adapt_tx, adapt_rx) = crossbeam_channel::bounded(1);
         let weak = Arc::downgrade(&inner);
@@ -736,12 +734,6 @@ impl Engine {
         if let Some(source) = Arc::make_mut(&mut scene).sources.iter_mut().find(|s| s.id == id) {
             source.set_geometry(canvas, rect, crop);
         }
-    }
-
-    /// Oculta (o deja de ocultar) los avisos de macOS en las capturas de pantalla
-    /// y del audio del sistema. Las que están en marcha se reabren al momento.
-    pub fn set_hide_notifications(&self, on: bool) {
-        super::devices::set_hide_notifications(on);
     }
 
     pub fn set_transition(&self, transition: TransitionSettings) {
@@ -1691,7 +1683,7 @@ impl RenderScene {
     }
 }
 
-/// Encola todos los pases del lienzo en Metal (`commit`) sin bloquear la CPU aún.
+/// Dibuja todos los pases del lienzo en la GPU y los envía sin esperar aún.
 fn submit_scene(
     comp: &mut Compositor,
     scene: &RenderScene,
@@ -1771,9 +1763,8 @@ fn time_stage<T>(enabled: bool, elapsed: &mut Duration, work: impl FnOnce() -> T
     result
 }
 
-/// Indica a macOS que la sesión tiene plazos de audio/vídeo también cuando
-/// la ventana pasa al fondo. Impide el reposo por inactividad mientras haya
-/// codificación; la pantalla puede apagarse y el token se libera al parar.
+/// Impide que Windows suspenda el equipo por inactividad mientras haya
+/// codificación; la pantalla puede apagarse y la petición se retira al parar.
 /// Con una pantalla o ventana capturada en directo, impide también que se
 /// apague la pantalla: apagada, la captura se queda en negro o congelada (y
 /// muchos monitores externos se desconectan y paran la captura).
@@ -1784,35 +1775,29 @@ struct LiveActivity {
 
 impl LiveActivity {
     fn start(keep_display: bool) -> Self {
-        use objc2_foundation::{NSActivityOptions, ns_string};
-        let mut options = NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical;
-        if keep_display {
-            options |= NSActivityOptions::IdleDisplaySleepDisabled;
-        }
-        let activity = platform::process::Activity::begin(options, ns_string!("Grabación o transmisión en curso"));
-        Self { _activity: activity, keeps_display: keep_display }
+        Self { _activity: platform::process::Activity::begin(keep_display), keeps_display: keep_display }
     }
 }
 
 fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
-    // Cada frame tiene plazo: sin QoS interactiva el `sleep` hasta el siguiente
-    // tick despierta ~2 ms tarde por la holgura de temporizadores de macOS.
+    // Cada frame tiene plazo: con MMCSS el `sleep` hasta el siguiente tick
+    // despierta a su hora y el hilo no cede ante el trabajo de fondo.
     platform::process::set_thread_qos(platform::process::ThreadQos::UserInteractive);
     // Prepara los pipelines una vez, antes de poner en marcha el reloj.
-    // El vertical comparte Metal y sólo reserva sus buffers cuando se usa.
-    let metal = loop {
+    // El vertical comparte el dispositivo y sólo reserva sus buffers cuando se usa.
+    let gpu = loop {
         let Some(inner) = weak.upgrade() else { return };
         if !inner.running.load(Ordering::Relaxed) {
             return;
         }
-        if let Some(metal) = objc2::rc::autoreleasepool(|_| MetalResources::prepare()) {
-            break metal;
+        if let Some(gpu) = GpuResources::prepare() {
+            break gpu;
         }
         *inner.renderer.lock() = Renderer::Failed;
         drop(inner);
         std::thread::sleep(Duration::from_millis(500));
     };
-    let mut comps = [Compositor::new(metal.clone()), Compositor::new(metal)];
+    let mut comps = [Compositor::new(gpu.clone()), Compositor::new(gpu)];
     let [main_comp, vertical_comp] = &mut comps;
     vertical_comp.share_images(main_comp);
     if let Some(inner) = weak.upgrade() {
@@ -1861,7 +1846,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
             || live_activity.as_ref().is_some_and(|a: &LiveActivity| a.keeps_display != keep_display)
         {
             // La nueva antes de soltar la anterior: el sistema no ve un hueco.
-            let next = objc2::rc::autoreleasepool(|_| any_live.then(|| LiveActivity::start(keep_display)));
+            let next = any_live.then(|| LiveActivity::start(keep_display));
             live_activity = next;
         }
         let now_ns = super::sys::now_ns();
@@ -1983,9 +1968,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
         let mut preview = Duration::ZERO;
         let mut submit = Duration::ZERO;
 
-        // Sin este pool, los objetos autoliberados de CoreImage (y con ellos los
-        // frames que referencian) se acumularían para siempre en este hilo.
-        objc2::rc::autoreleasepool(|_| {
+        {
             let wall_ms = crate::config::now_ms();
             enum Submitted {
                 None,
@@ -1999,7 +1982,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
             }
             let mut submitted: [Submitted; 2] = [Submitted::None, Submitted::None];
 
-            // Fase 1: preparar y enviar (`commit`) ambos lienzos a Metal sin esperar,
+            // Fase 1: preparar y enviar ambos lienzos a la GPU sin esperar,
             // de modo que la GPU encadene el vertical detrás del principal sin huecos.
             for canvas in Canvas::ALL {
                 let i = ix(canvas);
@@ -2059,7 +2042,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
                     if encoder.is_some() {
                         if rerender {
                             // VT retiene los frames en vuelo. Suelta nuestra referencia antes de
-                            // pedir otro IOSurface para que el pool pueda volver a usarlo.
+                            // pedir otra superficie para que la reserva pueda volver a usarla.
                             outputs[i] = None;
                             twitch_outputs[i] = None;
                             // Con una alerta de Twitch, el preview sale de la copia que la lleva.
@@ -2074,10 +2057,6 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
                             submitted[i] = Submitted::Program { pending, fallback_layers, wants_preview };
                         } else if wants_preview && let Some(out) = shown_output(&twitch_outputs[i], &outputs[i]) {
                             let (w, h) = preview_size[i];
-                            if super::compositor::direct_preview(out, w, h) {
-                                new_preview[i] = Some(out.clone());
-                                continue;
-                            }
                             let layer = comp.full_layer(out.clone(), 1.0);
                             if let Some(pending) = time_stage(profile, &mut preview, || {
                                 comp.submit_frame(&[layer], Target::Preview(w, h), None)
@@ -2106,7 +2085,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
             // pueden repartirse entre los dos.
             let align = live.iter().flatten().flat_map(|(encoders, _)| encoders)
                 .fold(1u64, |acc, (_, d, _)| lcm(acc, u64::from((*d).max(1))));
-            // Fase 2: esperar la finalización en GPU y enviar las salidas a VideoToolbox.
+            // Fase 2: completar en la GPU y enviar las salidas a los codificadores.
             for (canvas, sub) in Canvas::ALL.into_iter().zip(submitted) {
                 let i = ix(canvas);
                 let encoder = &live[i];
@@ -2183,7 +2162,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
                     });
                 }
             }
-        });
+        }
 
         if transition_ended {
             for comp in &comps {
@@ -2399,7 +2378,6 @@ fn masks_sleep_only_when_all_views_are_covered() {
 #[test]
 fn only_visible_inputs_and_completed_masks_invalidate_each_canvas() {
     use super::sys::{BufferPool, ColorMatrix};
-    use objc2_core_video::kCVPixelFormatType_32BGRA;
 
     let size = (1280, 720);
     let mut scene = Scene::new("Captura compartida");
@@ -2419,7 +2397,7 @@ fn only_visible_inputs_and_completed_masks_invalidate_each_canvas() {
     let mut main = RenderScene::resolve(&scene, Canvas::Main, size, &slots);
     let mut vertical = RenderScene::resolve(&scene, Canvas::Vertical, size, &slots);
     assert_eq!(raw.video_users.load(Ordering::Relaxed), 2);
-    let frame = BufferPool::new(16, 16, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709).unwrap().next().unwrap();
+    let frame = BufferPool::new(16, 16, platform::frame::BGRA, ColorMatrix::Bt709).unwrap().next().unwrap();
     raw.publish(frame.clone());
     assert!(main.changed(0) && vertical.changed(0), "hasta la primera máscara ambos usan el original");
     assert!(!main.changed(0) && !vertical.changed(0));
@@ -2439,7 +2417,6 @@ fn only_visible_inputs_and_completed_masks_invalidate_each_canvas() {
 #[test]
 fn covered_capture_only_invalidates_on_resize_and_resumes_on_reveal() {
     use super::sys::{BufferPool, ColorMatrix};
-    use objc2_core_video::kCVPixelFormatType_32BGRA;
 
     let size = (128, 72);
     let mut scene = Scene::new("Cartela sobre vídeo");
@@ -2449,7 +2426,7 @@ fn covered_capture_only_invalidates_on_resize_and_resumes_on_reveal() {
     let slots = HashMap::from([(CaptureKey::Window(1), CaptureSlot { raw: raw.clone(), mask: None })]);
     let mut scene = Arc::new(scene);
     let mut render = RenderScene::resolve(&scene, Canvas::Main, size, &slots);
-    let frame = |w| BufferPool::new(w, 16, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709).unwrap().next().unwrap();
+    let frame = |w| BufferPool::new(w, 16, platform::frame::BGRA, ColorMatrix::Bt709).unwrap().next().unwrap();
     assert_eq!(raw.video_users.load(Ordering::Relaxed), 0);
     raw.publish(frame(16));
     assert!(render.changed(0));

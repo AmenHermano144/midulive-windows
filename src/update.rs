@@ -1,13 +1,12 @@
 //! Actualizaciones de la app: busca la última versión publicada en GitHub, la
-//! descarga, comprueba que es nuestra y la pone en el sitio de la que está
-//! abierta.
+//! descarga, comprueba que es la que dice ser y pone su carpeta en el sitio de
+//! la que está abierta.
 //!
-//! La seguridad no depende de GitHub ni de la red: antes de instalar nada se
-//! exige que la app descargada esté firmada con el Developer ID del equipo que
-//! publica Midulive y notarizada por Apple (lo mismo que comprueba Gatekeeper al
-//! abrir una app descargada). El SHA-256 de la release sólo detecta descargas
-//! corruptas. Como la versión nueva va firmada con la misma identidad, macOS
-//! conserva los permisos de pantalla, cámara, micro y Accesibilidad.
+//! La versión se publica como un zip con la carpeta `Midulive` (el ejecutable
+//! y lo que lo acompaña). El SHA-256 de la release detecta descargas corruptas
+//! y la versión del ejecutable descargado tiene que ser la anunciada. Si la app
+//! abierta está firmada (Authenticode), la nueva tiene que llevar la misma
+//! firma: así una release manipulada no se instala aunque cuadre su SHA-256.
 
 use crate::i18n::tr;
 use crate::twitch::http;
@@ -17,12 +16,11 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 /// Repositorio de GitHub del que salen las versiones.
-pub const REPO: &str = "midudev/midulive";
-const BUNDLE_ID: &str = "dev.midu.midulive";
-/// Equipo del certificado «Developer ID Application» que firma las versiones.
-const TEAM_ID: &str = "P4DNBM9D8V";
-const APP_NAME: &str = "Midulive.app";
-/// La app comprimida ocupa unos 10 MB: el límite sólo evita llenar la memoria.
+pub const REPO: &str = "AmenHermano144/midulive-windows";
+/// Carpeta de la app y su ejecutable dentro del zip de cada versión.
+const APP_NAME: &str = "Midulive";
+const EXE_NAME: &str = "Midulive.exe";
+/// La app comprimida ocupa unos 15 MB: el límite sólo evita llenar la memoria.
 const MAX_DOWNLOAD: usize = 256 * 1024 * 1024;
 
 /// Versión `X.Y.Z`, con un sufijo opcional (`-beta.1`) que va antes de la final.
@@ -143,7 +141,7 @@ fn newer_release(release: GitHubRelease, current: &Version) -> Result<Option<Rel
     if release.draft || release.prerelease || version <= *current {
         return Ok(None);
     }
-    let zip_name = format!("Midulive-{version}-macos-arm64.zip");
+    let zip_name = format!("Midulive-{version}-windows-x64.zip");
     let asset = |name: &str| release.assets.iter().find(|a| a.name == name).map(|a| a.browser_download_url.clone());
     let missing = || anyhow!(trf!("La versión {version} no trae {zip_name}", "Version {version} has no {zip_name}"));
     Ok(Some(Release {
@@ -219,55 +217,39 @@ pub fn note_sections(notes: &str) -> Vec<(String, Vec<String>)> {
     sections
 }
 
-/// La app que está abierta (`…/Midulive.app`), o `None` si no se ejecuta desde un
-/// bundle (`cargo run`).
+/// La carpeta de la app que está abierta (la de `Midulive.exe`), o `None` si
+/// no se ejecuta desde una versión empaquetada (`cargo run` da `midulive.exe`
+/// dentro de `target`).
 pub fn running_app() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let app = exe.parent()?.parent()?.parent()?;
-    (app.extension()? == "app").then(|| app.to_path_buf())
+    (exe.file_name()? == EXE_NAME).then(|| exe.parent().map(Path::to_path_buf)).flatten()
 }
 
 /// Por qué no se puede instalar encima de `app`; `None` si se puede. En esos
 /// casos sólo queda descargarla a mano desde la página de la release.
 pub fn install_blocker(app: Option<&Path>) -> Option<&'static str> {
     let Some(app) = app else {
-        return Some(tr("Midulive no se está ejecutando desde su app.", "Midulive isn't running from its app."));
+        return Some(tr("Midulive no se está ejecutando desde su carpeta.", "Midulive isn't running from its folder."));
     };
-    // macOS abre las apps que no se han movido de la carpeta de la descarga
-    // desde una copia temporal de sólo lectura.
-    if app.components().any(|c| c.as_os_str() == "AppTranslocation") {
-        return Some(tr(
-            "Mueve Midulive a la carpeta Aplicaciones para poder actualizarla desde la app.",
-            "Move Midulive to the Applications folder to update it from the app.",
-        ));
-    }
-    let parent = app.parent().unwrap_or(Path::new("/"));
+    let parent = app.parent().unwrap_or(app);
     if !::platform::fs::is_writable(parent) || !::platform::fs::is_writable(app) {
         return Some(tr(
-            "Tu usuario no tiene permiso para cambiar la app en su carpeta.",
-            "Your user isn't allowed to change the app in its folder.",
+            "Tu usuario no tiene permiso para cambiar la carpeta de la app (p. ej. en Archivos de programa).",
+            "Your user isn't allowed to change the app's folder (e.g. in Program Files).",
         ));
     }
     None
 }
 
-/// Carpeta donde se prepara la versión nueva: tiene que estar en el mismo
-/// volumen que la app para poder intercambiarlas de una vez.
+/// Carpeta donde se prepara la versión nueva: junto a la app, en el mismo
+/// volumen, para poder intercambiarlas con un renombrado.
 fn staging_dir(app: &Path) -> PathBuf {
-    use std::os::unix::fs::MetadataExt;
-    let parent = app.parent().unwrap_or(Path::new("/"));
-    let device = |path: &Path| std::fs::metadata(path).map(|m| m.dev()).ok();
-    if let Some(cache) = dirs::cache_dir().map(|dir| dir.join("Midulive/Update")) {
-        let _ = std::fs::create_dir_all(&cache);
-        if device(&cache).is_some() && device(&cache) == device(parent) {
-            return cache;
-        }
-    }
-    parent.join(".Midulive-update")
+    app.parent().unwrap_or(app).join(".Midulive-update")
 }
 
-/// Descarga `release`, comprueba que es íntegra, nuestra y notarizada, y la deja
-/// lista junto a `app` para [`install`]. `progress(recibido, total)` informa de
+/// Descarga `release`, comprueba que es íntegra y que es la versión anunciada
+/// (con la misma firma que la abierta, si ésta la tiene) y la deja lista junto
+/// a `app` para [`install_when_closed`]. `progress(recibido, total)` informa de
 /// la descarga.
 pub fn prepare(release: &Release, app: &Path, progress: &mut dyn FnMut(usize, Option<usize>)) -> Result<PathBuf> {
     let zip = http::download_with_progress(&release.zip_url, MAX_DOWNLOAD, progress)?;
@@ -286,40 +268,39 @@ pub fn prepare(release: &Release, app: &Path, progress: &mut dyn FnMut(usize, Op
     let zip_path = stage.join("Midulive.zip");
     std::fs::write(&zip_path, &zip)?;
     let unzipped = stage.join("app");
-    run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip_path).arg(&unzipped))
+    std::fs::create_dir_all(&unzipped)?;
+    // `tar` viene con Windows 10 (1803) y descomprime zip.
+    run(Command::new("tar.exe").arg("-xf").arg(&zip_path).arg("-C").arg(&unzipped))
         .context(tr("No se pudo descomprimir la versión nueva", "Could not unzip the new version"))?;
     let _ = std::fs::remove_file(&zip_path);
     let entries: Vec<_> = std::fs::read_dir(&unzipped)?.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
     ensure!(
         entries == [APP_NAME],
         "{}",
-        tr("El zip no contiene sólo Midulive.app", "The zip doesn't contain only Midulive.app")
+        tr("El zip no contiene sólo la carpeta Midulive", "The zip doesn't contain only the Midulive folder")
     );
     let new_app = unzipped.join(APP_NAME);
-    verify(&new_app, &release.version)?;
+    verify(&new_app, &release.version, std::env::current_exe().ok().as_deref())?;
     Ok(new_app)
 }
 
-/// Comprueba que `app` es Midulive `version`, firmada por nuestro equipo y
-/// notarizada por Apple.
-fn verify(app: &Path, version: &Version) -> Result<()> {
-    let plist = app.join("Contents/Info.plist");
-    let found = output(Command::new("/usr/bin/plutil").args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"]).arg(plist))?;
+/// Comprueba que `app` es Midulive `version` y, si `current` (el ejecutable
+/// abierto) está firmado, que la nueva lleva la misma firma.
+fn verify(app: &Path, version: &Version, current: Option<&Path>) -> Result<()> {
+    let exe = app.join(EXE_NAME);
+    let found = ::platform::trust::file_version(&exe).unwrap_or_default();
     ensure!(
-        Version::parse(&found).as_ref() == Some(version),
+        Version::parse(&found).is_some_and(|found| found.numbers == version.numbers),
         "{}",
-        trf!("La app descargada es la versión {}, no la {version}", "The downloaded app is version {}, not {version}", found.trim())
+        trf!("La app descargada es la versión {found}, no la {version}", "The downloaded app is version {found}, not {version}")
     );
-    let requirement = format!(
-        "=anchor apple generic and identifier \"{BUNDLE_ID}\" \
-         and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
-         and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
-         and certificate leaf[subject.OU] = \"{TEAM_ID}\""
-    );
-    run(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict", "-R", &requirement]).arg(app))
-        .context(tr("La app descargada no está firmada por Midulive", "The downloaded app isn't signed by Midulive"))?;
-    run(Command::new("/usr/sbin/spctl").args(["--assess", "--type", "execute"]).arg(app))
-        .context(tr("Apple no ha notarizado la app descargada", "Apple hasn't notarized the downloaded app"))?;
+    if let Some(signer) = current.and_then(::platform::trust::signer) {
+        ensure!(
+            ::platform::trust::signer(&exe).as_deref() == Some(signer.as_str()),
+            "{}",
+            trf!("La app descargada no está firmada por {signer}", "The downloaded app isn't signed by {signer}")
+        );
+    }
     Ok(())
 }
 
@@ -329,15 +310,20 @@ pub const FINISH_FLAG: &str = "--finish-update";
 const WAIT_FOR_EXIT: Duration = Duration::from_secs(120);
 
 /// Deja programada la instalación de `new_app` (de [`prepare`]): en cuanto se
-/// cierre este proceso, otro ([`finish`]) la pone en el sitio de `app` y la abre.
+/// cierre este proceso, otro ([`finish`]) pone su carpeta en el sitio de `app` y la abre.
 ///
-/// No se cambia la app mientras está abierta: macOS compara su firma con lo que
-/// hay en disco y, si ya no coinciden, le quita los permisos (pantalla, cámara,
-/// micro) sin preguntar.
+/// Windows no deja renombrar una carpeta con un ejecutable en marcha: quien
+/// instala es una copia del ejecutable nuevo, fuera de las dos carpetas.
 pub fn install_when_closed(new_app: &Path, app: &Path) -> Result<()> {
-    use std::os::unix::process::CommandExt;
-    let exe = std::env::current_exe()?;
-    Command::new(exe)
+    use std::os::windows::process::CommandExt;
+    /// `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`: sin consola y sin que le
+    /// lleguen los Ctrl+C de la app.
+    const DETACHED: u32 = 0x0000_0008 | 0x0000_0200;
+    let stage = staging_dir(app);
+    let installer = stage.join("install.exe");
+    std::fs::copy(new_app.join(EXE_NAME), &installer)
+        .context(tr("No se pudo preparar la instalación", "Could not prepare the installation"))?;
+    Command::new(installer)
         .arg(FINISH_FLAG)
         .arg(std::process::id().to_string())
         .arg(new_app)
@@ -345,16 +331,15 @@ pub fn install_when_closed(new_app: &Path, app: &Path) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        // Su propio grupo: no le llega lo que se mande al de la app.
-        .process_group(0)
+        .creation_flags(DETACHED)
         .spawn()
         .context(tr("No se pudo programar la instalación", "Could not schedule the installation"))?;
     Ok(())
 }
 
-/// `midulive --finish-update <pid> <app nueva> <app>`: espera a que se cierre la
-/// app `pid`, intercambia las dos de una vez y abre la nueva. Si algo falla,
-/// abre la de antes y lo deja anotado para que lo cuente al abrirse.
+/// `Midulive.exe --finish-update <pid> <app nueva> <app>`: espera a que se
+/// cierre la app `pid`, intercambia las dos carpetas y abre la nueva. Si algo
+/// falla, abre la de antes y lo deja anotado para que lo cuente al abrirse.
 pub fn finish(args: &[String]) -> i32 {
     let at = args.iter().position(|a| a == FINISH_FLAG).unwrap_or(0);
     let (Some(pid), Some(new_app), Some(app)) =
@@ -374,17 +359,21 @@ pub fn finish(args: &[String]) -> i32 {
     while ::platform::process::is_alive(pid) {
         if std::time::Instant::now() > deadline {
             log::warn!("Midulive no se ha cerrado: la actualización se descarta");
-            clean(&stage);
             return 1;
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    match ::platform::fs::swap(new_app, app) {
-        Ok(()) => {
-            log::info!("Versión nueva instalada en {}", app.display());
-            // Que Finder y el Dock vean la versión nueva aunque la carpeta conserve su fecha.
-            let _ = Command::new("/usr/bin/touch").arg(app).status();
+    // El ejecutable puede tardar un momento en soltarse tras cerrarse el proceso.
+    let mut swapped = ::platform::fs::swap(new_app, app);
+    for _ in 0..10 {
+        if swapped.is_ok() {
+            break;
         }
+        std::thread::sleep(Duration::from_millis(300));
+        swapped = ::platform::fs::swap(new_app, app);
+    }
+    match swapped {
+        Ok(()) => log::info!("Versión nueva instalada en {}", app.display()),
         Err(error) => {
             log::error!("No se pudo reemplazar {}: {error}", app.display());
             if let Some(marker) = failure_marker() {
@@ -392,21 +381,12 @@ pub fn finish(args: &[String]) -> i32 {
             }
         }
     }
-    // Tras el intercambio, en la carpeta de la actualización queda la versión anterior.
-    clean(&stage);
-    // La app se vuelve a abrir con el mismo perfil y la misma carpeta de registro.
-    let mut open = Command::new("/usr/bin/open");
-    for key in ["MIDULIVE_CONFIG_DIR", "MIDULIVE_LOG_DIR"] {
-        if let Some(value) = std::env::var_os(key) {
-            let mut pair = std::ffi::OsString::from(format!("{key}="));
-            pair.push(value);
-            open.arg("--env").arg(pair);
-        }
-    }
-    match open.arg(app).status() {
-        Ok(status) if status.success() => 0,
-        other => {
-            log::error!("No se pudo abrir {}: {other:?}", app.display());
+    // La app se vuelve a abrir con el mismo entorno (perfil y carpeta de
+    // registro); la carpeta de la actualización la borra ella al arrancar.
+    match Command::new(app.join(EXE_NAME)).current_dir(app).spawn() {
+        Ok(_) => 0,
+        Err(error) => {
+            log::error!("No se pudo abrir {}: {error}", app.display());
             1
         }
     }
@@ -494,11 +474,11 @@ mod tests {
 
     #[test]
     fn picks_newer_releases_with_their_zip() {
-        let zip = ["Midulive-0.4.0-macos-arm64.zip", "Midulive-0.4.0-macos-arm64.zip.sha256"];
+        let zip = ["Midulive-0.4.0-windows-x64.zip", "Midulive-0.4.0-windows-x64.zip.sha256"];
         let release = newer_release(github("v0.4.0", &zip), &v("0.3.0")).unwrap().unwrap();
         assert_eq!(release.version, v("0.4.0"));
-        assert_eq!(release.zip_url, "https://example.com/Midulive-0.4.0-macos-arm64.zip");
-        assert_eq!(release.sha256_url, "https://example.com/Midulive-0.4.0-macos-arm64.zip.sha256");
+        assert_eq!(release.zip_url, "https://example.com/Midulive-0.4.0-windows-x64.zip");
+        assert_eq!(release.sha256_url, "https://example.com/Midulive-0.4.0-windows-x64.zip.sha256");
         assert_eq!(release.notes, "## New\n\n- something");
         assert!(newer_release(github("v0.4.0", &zip), &v("0.4.0")).unwrap().is_none(), "la misma");
         assert!(newer_release(github("v0.4.0", &zip), &v("0.5.0")).unwrap().is_none(), "una anterior");
@@ -510,10 +490,10 @@ mod tests {
 
     #[test]
     fn parses_the_github_answer() {
-        let json = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/midudev/midulive/releases/tag/v0.3.0",
+        let json = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/AmenHermano144/midulive-windows/releases/tag/v0.3.0",
             "draft":false,"prerelease":false,"body":null,"assets":[
-            {"name":"Midulive-0.3.0-macos-arm64.zip","browser_download_url":"https://x/z"},
-            {"name":"Midulive-0.3.0-macos-arm64.zip.sha256","browser_download_url":"https://x/s"}]}"#;
+            {"name":"Midulive-0.3.0-windows-x64.zip","browser_download_url":"https://x/z"},
+            {"name":"Midulive-0.3.0-windows-x64.zip.sha256","browser_download_url":"https://x/s"}]}"#;
         let release: GitHubRelease = serde_json::from_str(json).unwrap();
         assert_eq!(newer_release(release, &v("0.2.0")).unwrap().unwrap().notes, "");
     }
@@ -552,14 +532,12 @@ mod tests {
     #[test]
     fn knows_where_it_cannot_install() {
         assert!(install_blocker(None).is_some());
-        let translocated = Path::new("/private/var/folders/x/AppTranslocation/ABC/d/Midulive.app");
-        assert!(install_blocker(Some(translocated)).is_some());
-        assert!(install_blocker(Some(Path::new("/System/Applications/Midulive.app"))).is_some());
-        let dir = std::env::temp_dir().join(format!("midulive-blocker-{}", std::process::id()));
-        let app = dir.join(APP_NAME);
+        assert!(install_blocker(Some(Path::new(r"C:\Windows\System32\Midulive"))).is_some());
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join(APP_NAME);
         std::fs::create_dir_all(&app).unwrap();
         assert_eq!(install_blocker(Some(&app)), None);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(staging_dir(&app), dir.path().join(".Midulive-update"));
     }
 
     #[test]
@@ -578,18 +556,16 @@ mod network_tests {
     #[ignore]
     fn downloads_and_verifies_the_latest_release() {
         let release = check(&v0()).unwrap().expect("hay versiones publicadas");
-        let dir = std::env::temp_dir().join(format!("midulive-update-test-{}", std::process::id()));
-        let app = dir.join(APP_NAME);
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join(APP_NAME);
         std::fs::create_dir_all(&app).unwrap();
         let mut last = (0, None);
         let new_app = prepare(&release, &app, &mut |got, total| last = (got, total)).unwrap();
         println!("{} → {} ({last:?})", release.version, new_app.display());
         assert_eq!(Some(last.0), last.1, "el progreso llega al total");
-        // Una app alterada ya no pasa la verificación.
-        std::fs::write(new_app.join("Contents/Resources/extra.txt"), "x").unwrap();
-        assert!(verify(&new_app, &release.version).is_err());
+        // Otra versión ya no pasa la verificación.
+        assert!(verify(&new_app, &v0(), None).is_err());
         clean_leftovers(&app);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn v0() -> Version {

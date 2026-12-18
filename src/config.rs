@@ -904,13 +904,14 @@ impl BrowserSource {
         if url.is_empty() {
             return None;
         }
-        if url.starts_with('/') || url.starts_with('~') {
-            let path = if let Some(rest) = url.strip_prefix("~/") {
-                dirs::home_dir()?.join(rest).to_string_lossy().to_string()
-            } else {
-                url.to_string()
-            };
-            return Some(format!("file://{path}"));
+        // Una ruta de Windows (`C:\…`, `\\servidor\…` o `~\…`): WebView2 la abre como archivo.
+        let bytes = url.as_bytes();
+        let drive = bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
+        if drive || url.starts_with("\\\\") {
+            return Some(url.to_string());
+        }
+        if let Some(rest) = url.strip_prefix("~/").or_else(|| url.strip_prefix("~\\")) {
+            return Some(dirs::home_dir()?.join(rest).to_string_lossy().to_string());
         }
         if url.contains("://") || url.starts_with("about:") || url.starts_with("data:") {
             return Some(url.to_string());
@@ -2029,7 +2030,8 @@ impl Config {
         self.update_chat_defaults();
     }
 
-    /// Guarda de forma atómica y con permisos 0600 (contiene claves de emisión).
+    /// Guarda de forma atómica (contiene claves de emisión: la carpeta de datos
+    /// de la aplicación sólo la puede leer el usuario).
     pub fn save(&self) -> std::io::Result<()> {
         self.save_seq(next_save_seq())
     }
@@ -2037,7 +2039,6 @@ impl Config {
     /// Guarda sólo si ningún estado posterior (`seq` mayor) se ha guardado ya en la misma ruta.
     pub fn save_seq(&self, seq: u64) -> std::io::Result<()> {
         use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         // Un guardado de fondo y el de salir pueden coincidir: con el mismo
         // temporal, uno truncaría el que el otro está a punto de renombrar, o un
         // clon antiguo en segundo plano pisaría uno más reciente.
@@ -2057,9 +2058,7 @@ impl Config {
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
             .open(&tmp)?;
-        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
         file.write_all(&data)?;
         file.sync_all()?;
         std::fs::rename(&tmp, &path)?;
@@ -2563,8 +2562,10 @@ mod canvas_tests {
         assert_eq!(url(""), None);
         assert_eq!(url("streamlabs.com/alert"), Some("https://streamlabs.com/alert".into()));
         assert_eq!(url("http://localhost:3000"), Some("http://localhost:3000".into()));
-        assert_eq!(url("/Users/yo/overlay.html"), Some("file:///Users/yo/overlay.html".into()));
-        assert!(url("~/overlay.html").unwrap().starts_with("file:///"));
+        assert_eq!(url(r"C:\Users\yo\overlay.html"), Some(r"C:\Users\yo\overlay.html".into()));
+        assert_eq!(url(r"\\nas\overlays\chat.html"), Some(r"\\nas\overlays\chat.html".into()));
+        assert_eq!(url("file:///C:/overlay.html"), Some("file:///C:/overlay.html".into()));
+        assert!(url("~/overlay.html").unwrap().ends_with("overlay.html"));
     }
 
     #[test]

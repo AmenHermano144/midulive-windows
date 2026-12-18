@@ -7,8 +7,8 @@ use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender};
 use std::io::{ErrorKind, Read, Write};
 use std::ops::Range;
-use std::os::fd::AsFd;
-use std::os::unix::net::UnixStream;
+use std::net::TcpStream;
+use std::os::windows::io::AsRawSocket;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -87,7 +87,7 @@ pub enum ChatEvent {
 pub struct ChatHandle {
     outgoing: Sender<String>,
     stop: Arc<AtomicBool>,
-    waker: Option<UnixStream>,
+    waker: Option<TcpStream>,
 }
 
 impl ChatHandle {
@@ -113,7 +113,7 @@ impl Drop for ChatHandle {
 }
 
 /// Extremo del hilo del chat: se vuelve legible con cada `ChatHandle::wake`.
-struct Waker(Option<UnixStream>);
+struct Waker(Option<TcpStream>);
 
 impl Waker {
     fn drain(&self) {
@@ -128,14 +128,7 @@ pub fn connect(client: Arc<Client>, login: String, events: async_channel::Sender
     let (outgoing, rx) = crossbeam_channel::bounded(32);
     let stop = Arc::new(AtomicBool::new(false));
     // Sin el par de sockets, el hilo se despierta cada `POLL` (como antes).
-    let pair = UnixStream::pair()
-        .and_then(|(a, b)| {
-            a.set_nonblocking(true)?;
-            b.set_nonblocking(true)?;
-            Ok((a, b))
-        })
-        .map_err(|e| log::warn!("Chat de Twitch: sin despertador ({e})"))
-        .ok();
+    let pair = platform::net::socket_pair().map_err(|e| log::warn!("Chat de Twitch: sin despertador ({e})")).ok();
     let (waker, wake_rx) = match pair {
         Some((a, b)) => (Some(a), Waker(Some(b))),
         None => (None, Waker(None)),
@@ -313,18 +306,12 @@ fn session(
 
 /// Espera a que `sock` tenga datos (o se cierre), a que se despierte el hilo o
 /// a que pase `timeout`. `true` sólo si hay algo que leer del socket.
-fn socket_ready(sock: &impl AsFd, wake: &UnixStream, waker: &Waker, timeout: Duration) -> bool {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let mut fds = [PollFd::new(sock, PollFlags::IN), PollFd::new(wake, PollFlags::IN)];
-    // Se redondea hacia arriba al milisegundo (como antes): nunca antes de tiempo.
-    let millis = timeout.as_millis().min(i32::MAX as u128 - 1) as i64 + 1;
-    let timeout = Timespec { tv_sec: millis / 1000, tv_nsec: (millis % 1000) * 1_000_000 };
-    let ready = poll(&mut fds, Some(&timeout)).unwrap_or(0);
-    let (sock_events, wake_events) = (fds[0].revents(), fds[1].revents());
-    if !wake_events.is_empty() {
+fn socket_ready(sock: &impl AsRawSocket, wake: &TcpStream, waker: &Waker, timeout: Duration) -> bool {
+    let [sock_ready, woken] = platform::net::readable([sock, wake], timeout);
+    if woken {
         waker.drain();
     }
-    ready > 0 && !sock_events.is_empty()
+    sock_ready
 }
 
 /// Texto a enviar: una sola línea de hasta 500 caracteres; `/me` se convierte en ACTION.
@@ -543,10 +530,8 @@ mod tests {
 
     #[test]
     fn idle_connection_sleeps_until_data_or_wake() {
-        let (mut server, sock) = UnixStream::pair().unwrap();
-        let (wake_tx, wake_rx) = UnixStream::pair().unwrap();
-        wake_tx.set_nonblocking(true).unwrap();
-        wake_rx.set_nonblocking(true).unwrap();
+        let (mut server, sock) = platform::net::socket_pair().unwrap();
+        let (wake_tx, wake_rx) = platform::net::socket_pair().unwrap();
         let (outgoing, _rx) = crossbeam_channel::bounded(2);
         let handle = ChatHandle { outgoing, stop: Arc::default(), waker: Some(wake_tx) };
         let waker = Waker(Some(wake_rx));

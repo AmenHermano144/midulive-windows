@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 /// Pantalla que se captura.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum DisplayRef {
-    /// Fuentes antiguas, sin UUID: el `CGDirectDisplayID`.
+    /// Fuentes antiguas, sin UUID: el id numérico de la pantalla.
     Id(u32),
     /// Se busca por su UUID cada vez que se abre: su id cambia si se apaga y
     /// vuelve, y otra pantalla puede quedarse con el anterior.
@@ -65,7 +65,7 @@ impl CaptureKey {
 /// Frames con PTS futuro que se retienen como mucho por captura.
 const MAX_SCHEDULED: usize = 12;
 
-/// Identidad de la publicación, incluso si CoreVideo recicla la IOSurface
+/// Identidad de la publicación, incluso si la reserva recicla la textura
 /// o se reabre la captura. El sello se lee bajo el mismo cerrojo que la imagen.
 fn next_stamp() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -87,7 +87,7 @@ pub struct FrameSlot {
 }
 
 impl FrameSlot {
-    /// AVCapture sigue caliente para cambiar de escena sin renegociar la
+    /// La cámara sigue abierta para cambiar de escena sin renegociar la
     /// cámara. En espera basta una imagen reciente, sin retener toda la cola.
     pub fn camera_due(&self, now: u64) -> bool {
         if !self.standby.load(Ordering::Relaxed) {
@@ -105,7 +105,7 @@ impl FrameSlot {
         let previous = self.frame.lock().replace((frame, next_stamp()));
         self.generation.fetch_add(1, Ordering::Release);
         self.fresh.notify_all();
-        // Soltar un frame devuelve su IOSurface (una llamada al kernel): fuera del cerrojo.
+        // Soltar un frame la devuelve a su reserva: fuera del cerrojo.
         drop(previous);
     }
 
@@ -197,7 +197,7 @@ impl MaskedSlot {
     pub fn publish(&self, frame: PixelBuffer, mask: PixelBuffer) {
         let previous = self.pair.lock().replace((frame, mask, next_stamp()));
         self.generation.fetch_add(1, Ordering::Release);
-        // Como en `FrameSlot::publish`: devolver sus IOSurface, fuera del cerrojo.
+        // Como en `FrameSlot::publish`: devolverlos a su reserva, fuera del cerrojo.
         drop(previous);
     }
 
@@ -244,8 +244,7 @@ mod tests {
     #[test]
     fn presentation_uses_the_frame_due_at_the_shared_tick() {
         use crate::engine::sys::{BufferPool, ColorMatrix};
-        use objc2_core_video::kCVPixelFormatType_32BGRA;
-        let pool = BufferPool::new(16, 16, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709).unwrap();
+        let pool = BufferPool::new(16, 16, platform::frame::BGRA, ColorMatrix::Bt709).unwrap();
         let slot = FrameSlot::default();
         let start = Instant::now() + Duration::from_secs(1);
         let frames = std::array::from_fn::<_, 3, _>(|_| pool.next().unwrap());

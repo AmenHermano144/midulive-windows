@@ -322,19 +322,16 @@ impl MainView {
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
         self.sync_displays(cx);
         let stats = self.engine.stats();
-        // Los dispositivos se consultan en segundo plano: AVFoundation puede
-        // tardar mientras se conecta uno (Bluetooth, USB) y aquí congelaría la
-        // ventana. Lo leído llega en el siguiente tick.
+        // Los dispositivos se consultan en segundo plano: Windows puede tardar
+        // mientras se conecta uno (Bluetooth, USB) y aquí congelaría la ventana. Lo leído llega en el siguiente tick.
         let probed = self.device_probe.lock().take();
         let (mics, default_mic) = probed.unwrap_or_else(|| (self.mics.clone(), self.default_mic.clone()));
         if !self.probing.swap(true, std::sync::atomic::Ordering::AcqRel) {
             let (engine, slot, probing) = (self.engine.clone(), self.device_probe.clone(), self.probing.clone());
             cx.background_spawn(async move {
-                objc2::rc::autoreleasepool(|_| {
-                    // Sigue al micro elegido cuando se enchufa y vuelve al predeterminado si se desenchufa.
-                    engine.check_audio_devices();
-                    *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
-                });
+                // Sigue al micro elegido cuando se enchufa y vuelve al predeterminado si se desenchufa.
+                engine.check_audio_devices();
+                *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
                 probing.store(false, std::sync::atomic::Ordering::Release);
             })
             .detach();
@@ -651,16 +648,17 @@ impl MainView {
         cx.notify();
     }
 
-    /// Al cambiar las pantallas conectadas, pone al día las capturas: macOS da
-    /// otro id a la que se apaga y vuelve, y se reconoce por su UUID. Las de
+    /// Al cambiar las pantallas conectadas, pone al día las capturas: una
+    /// pantalla se reconoce por la ruta de su monitor (su UUID) aunque cambie su id. Las de
     /// antes, sin UUID, lo toman de la pantalla que tienen si está conectada.
     /// No es una edición: no deja paso de deshacer.
     fn sync_displays(&mut self, cx: &mut Context<Self>) {
-        let ids = ::platform::cg::active_displays();
+        let displays: Vec<(u32, String)> =
+            ::platform::capture::displays().into_iter().map(|d| (d.id, d.uuid)).collect();
+        let ids: Vec<u32> = displays.iter().map(|(id, _)| *id).collect();
         if ids == self.displays_seen {
             return;
         }
-        let displays: Vec<(u32, String)> = ids.iter().map(|&id| (id, ::platform::cg::display_uuid(id))).collect();
         self.displays_seen = ids;
         let mut changed = false;
         for source in self.config.scenes.iter_mut().flat_map(|s| &mut s.sources) {
@@ -946,13 +944,6 @@ impl MainView {
         super::set_menus(cx);
         self.settings_changed(cx);
         cx.refresh_windows();
-    }
-
-    /// Ajustes → General: los avisos de macOS no salen en las capturas.
-    pub fn set_hide_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.config.hide_notifications = on;
-        self.engine.set_hide_notifications(on);
-        self.settings_changed(cx);
     }
 
     /// Ajustes → General: buscar versiones nuevas de la app.
@@ -2178,9 +2169,55 @@ struct PreviewView {
     main: Entity<MainView>,
     engine: Engine,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    images: Rc<std::cell::RefCell<PreviewImages>>,
     #[cfg(test)]
     renders: usize,
     _subs: [Subscription; 2],
+}
+
+/// Imagen que GPUI pinta de cada lienzo, hecha del último frame del preview
+/// (BGRA en memoria). Las sustituidas se sueltan del atlas de la GPU al pintar.
+#[derive(Default)]
+struct PreviewImages {
+    shown: ArrayVec<(Canvas, crate::engine::sys::PixelBuffer, std::sync::Arc<RenderImage>), 2>,
+    retired: Vec<std::sync::Arc<RenderImage>>,
+}
+
+impl PreviewImages {
+    /// La imagen de `frame` para `canvas`: la misma mientras no llegue otro frame.
+    fn image(&mut self, canvas: Canvas, frame: &crate::engine::sys::PixelBuffer) -> Option<std::sync::Arc<RenderImage>> {
+        if let Some((_, _, image)) = self.shown.iter().find(|(c, f, _)| *c == canvas && f == frame) {
+            return Some(image.clone());
+        }
+        let image = render_image(frame)?;
+        if let Some(i) = self.shown.iter().position(|(c, ..)| *c == canvas) {
+            let (_, _, old) = self.shown.remove(i);
+            self.retired.push(old);
+        }
+        self.shown.push((canvas, frame.clone(), image.clone()));
+        Some(image)
+    }
+
+    /// Olvida los lienzos que ya no se enseñan.
+    fn keep(&mut self, canvases: &[Canvas]) {
+        while let Some(i) = self.shown.iter().position(|(c, ..)| !canvases.contains(c)) {
+            let (_, _, old) = self.shown.remove(i);
+            self.retired.push(old);
+        }
+    }
+}
+
+/// Un frame BGRA del preview como imagen de GPUI (que también guarda BGRA).
+fn render_image(frame: &crate::engine::sys::PixelBuffer) -> Option<std::sync::Arc<RenderImage>> {
+    let lock = frame.lock_read()?;
+    let plane = lock.plane(0)?;
+    let (w, h) = (frame.width(), frame.height());
+    let mut data = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        data.extend_from_slice(plane.row(y, w * 4));
+    }
+    let buffer = image::RgbaImage::from_raw(w as u32, h as u32, data)?;
+    Some(std::sync::Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
 
 /// Alto reservado sobre cada lienzo para su nombre cuando se ven los dos.
@@ -2305,6 +2342,7 @@ impl PreviewView {
             main,
             engine,
             bounds: Rc::new(Cell::new(None)),
+            images: Rc::default(),
             #[cfg(test)]
             renders: 0,
             _subs,
@@ -2449,8 +2487,15 @@ impl Render for PreviewView {
         });
         let empty = m.config.active_scene().sources.is_empty();
         self.engine.preview_seen();
-        let frames: ArrayVec<(Canvas, crate::engine::sys::PixelBuffer), 2> =
-            canvases.iter().filter_map(|(c, _)| Some((*c, self.engine.preview_frame(*c)?))).collect();
+        let frames: ArrayVec<(Canvas, std::sync::Arc<RenderImage>), 2> = {
+            let mut images = self.images.borrow_mut();
+            images.keep(&canvases.iter().map(|(c, _)| *c).collect::<Vec<_>>());
+            canvases
+                .iter()
+                .filter_map(|(c, _)| Some((*c, images.image(*c, &self.engine.preview_frame(*c)?)?)))
+                .collect()
+        };
+        let images = self.images.clone();
         let hide_chat = self.hide_chat_buttons(cx);
         let twitch_marks = self.twitch_marks(cx);
         let muted = cx.theme().muted_foreground;
@@ -2515,9 +2560,12 @@ impl Render for PreviewView {
                                 rects
                             },
                             move |_, rects, window, cx| {
+                                for old in std::mem::take(&mut images.borrow_mut().retired) {
+                                    let _ = window.drop_image(old);
+                                }
                                 for (canvas, rect) in &rects {
-                                    if let Some((_, frame)) = frames.iter().find(|(c, _)| c == canvas) {
-                                        window.paint_surface(*rect, frame.0.clone());
+                                    if let Some((_, image)) = frames.iter().find(|(c, _)| c == canvas) {
+                                        let _ = window.paint_image(*rect, *rect, Corners::default(), image.clone(), 0, false);
                                     }
                                 }
                                 if rects.len() > 1 {

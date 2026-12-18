@@ -90,20 +90,12 @@ pub fn request(key: &str, canvases: &[CanvasInfo]) -> Result<Plan> {
 }
 
 fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
-    let cpu = sysctl_string("machdep.cpu.brand_string").unwrap_or_else(|| "Apple Silicon".into());
-    let total = sysctl_u64("hw.memsize").unwrap_or(0);
-    let free = sysctl_u64("vm.page_free_count").unwrap_or(0).saturating_mul(sysctl_u64("hw.pagesize").unwrap_or(16384));
-    let (os_version_string, release) = objc2::rc::autoreleasepool(|_| {
-        let info = objc2_foundation::NSProcessInfo::processInfo();
-        let version = info.operatingSystemVersion();
-        let release = match version.majorVersion {
-            14 => "Sonoma",
-            15 => "Sequoia",
-            26 => "Tahoe",
-            _ => "unknown",
-        };
-        (info.operatingSystemVersionString().to_string(), release)
-    });
+    use platform::process;
+    let (total, free) = process::memory();
+    let (major, minor, build) = process::os_build();
+    let (release, revision) = process::os_release();
+    // Como informa OBS en Windows: un adaptador, el que compone y codifica.
+    let gpu = platform::d3d::gpu().map(|gpu| gpu.adapter().clone()).unwrap_or_default();
     json!({
         "service": "IVS",
         "schema_version": "2025-01-25",
@@ -115,31 +107,30 @@ fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
         },
         "capabilities": {
             "cpu": {
-                "physical_cores": sysctl_u64("hw.physicalcpu").unwrap_or(1),
-                "logical_cores": sysctl_u64("hw.logicalcpu").unwrap_or(1),
+                "physical_cores": process::physical_cores(),
+                "logical_cores": process::cpu_count(),
                 "speed": null,
-                "name": cpu,
+                "name": process::cpu_brand(),
             },
             "memory": { "total": total, "free": free },
             "gaming_features": null,
             "system": {
-                "version": os_version_string,
-                "name": "macOS",
-                "build": 0,
+                "version": format!("{major}.{minor}"),
+                "name": "Windows",
+                "build": build,
                 "release": release,
-                "revision": "",
+                "revision": revision.to_string(),
                 "bits": 64,
                 "arm": cfg!(target_arch = "aarch64"),
                 "armEmulation": false,
             },
-            // Apple Silicon: la GPU es la del SoC (vendor_id 0x106b es Apple).
             "gpu": [{
-                "model": cpu,
-                "vendor_id": 0x106b,
-                "device_id": 0,
-                "dedicated_video_memory": 0,
-                "shared_system_memory": 0,
-                "driver_version": null,
+                "model": gpu.name,
+                "vendor_id": gpu.vendor_id,
+                "device_id": gpu.device_id,
+                "dedicated_video_memory": gpu.dedicated_video_memory,
+                "shared_system_memory": gpu.shared_system_memory,
+                "driver_version": gpu.driver_version,
             }],
         },
         "preferences": {
@@ -350,14 +341,6 @@ fn with_config_id(key: &str, user_key: &str, config_id: &str) -> String {
         params.push(&id_param);
     }
     if params.is_empty() { base.to_string() } else { format!("{base}?{}", params.join("&")) }
-}
-
-fn sysctl_string(name: &str) -> Option<String> {
-    platform::process::sysctl_string(name)
-}
-
-fn sysctl_u64(name: &str) -> Option<u64> {
-    platform::process::sysctl_u64(name)
 }
 
 // ---------- Intercalado ----------

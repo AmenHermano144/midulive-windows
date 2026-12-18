@@ -447,20 +447,11 @@ impl AudioInput {
         }
     }
 
+    #[cfg(test)]
     pub fn push_planar(&self, left: &[f32], right: &[f32], at: Instant) {
         self.reset_resampler_if_needed();
         let frames = left.len().min(right.len());
         self.push_with(frames, Some(at), |i| [left[i], right[i]]);
-    }
-
-    pub fn push_i16_interleaved(&self, samples: &[i16], channels: usize, at: Option<Instant>) {
-        self.reset_resampler_if_needed();
-        let s = |v: i16| v as f32 / 32768.0;
-        match channels {
-            0 => {}
-            1 => self.push_with(samples.len(), at, |i| [s(samples[i]); 2]),
-            n => self.push_with(samples.len() / n, at, |i| [s(samples[i * n]), s(samples[i * n + 1])]),
-        }
     }
 
     /// Suma un bloque al `mix`. Devuelve true si la entrada aportó muestras a la mezcla.
@@ -630,7 +621,7 @@ impl Encoding {
     }
 
     /// Muestras que separan el siguiente bloque PCM del siguiente paquete AAC:
-    /// las que retiene AudioToolbox y la anticipación del limitador. El PTS se
+    /// las que retiene el codificador AAC y la anticipación del limitador. El PTS se
     /// adelanta en esa cantidad para que el audio siga en sincronía con el vídeo.
     fn pending_samples(&self) -> i64 {
         let at_rate = |samples: u64| (samples * u64::from(self.rate) / u64::from(SAMPLE_RATE)) as i64;
@@ -667,7 +658,7 @@ impl Encoding {
         };
         self.next_sample = Some(next);
         self.blocks += 1;
-        // AudioToolbox puede consumir varios bloques antes de devolver el primero.
+        // El codificador AAC puede consumir varios bloques antes de devolver el primero.
         // El PTS sigue a la primera muestra del paquete, no a la llamada al codificador.
         match self.encoder.encode(mix) {
             Ok(Some(aac)) => {

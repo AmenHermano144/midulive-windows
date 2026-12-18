@@ -1,12 +1,12 @@
-//! Quitar el fondo de la cámara sin croma: Vision calcula, en el Neural Engine,
-//! una máscara de la persona para cada frame nuevo, que se suaviza en el tiempo
+//! Quitar el fondo de la cámara sin croma: un modelo de segmentación (Windows
+//! ML, en la GPU con DirectML) calcula una máscara de la persona para cada frame nuevo, que se suaviza en el tiempo
 //! donde la imagen está quieta. Sólo hay hilo (y consumo) mientras alguna fuente
 //! visible lo pide.
 
 use super::capture::{FrameSlot, MaskedSlot};
 use super::sys::{BufferPool, ColorMatrix, PixelBuffer};
-use objc2_core_video::{kCVPixelFormatType_32BGRA, kCVPixelFormatType_OneComponent8};
-use platform::vision::PersonSegmenter;
+use platform::frame::GRAY8;
+use platform::ml::PersonSegmenter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -45,9 +45,11 @@ impl Drop for Segmenter {
 }
 
 fn run(input: Arc<FrameSlot>, output: Arc<MaskedSlot>, stop: Arc<AtomicBool>, fast: bool, active: Arc<AtomicBool>) {
-    // «Balanced» va sobrado a 30-60 fps en Apple Silicon con bordes limpios;
-    // «Fast» gasta la mitad. Se crea y se usa sólo en este hilo.
-    let segmenter = PersonSegmenter::new(fast);
+    // El modelo ligero gasta la mitad que el de calidad. Se crea y se usa sólo en este hilo.
+    let Some(segmenter) = PersonSegmenter::new(fast) else {
+        log::warn!("Quitar el fondo no está disponible: falta Windows ML o el modelo");
+        return;
+    };
     let mut matte = Matte::default();
     let mut generation = 0u64;
     let mut warned = false;
@@ -57,25 +59,23 @@ fn run(input: Arc<FrameSlot>, output: Arc<MaskedSlot>, stop: Arc<AtomicBool>, fa
         if !active.load(Ordering::Relaxed) || !output.needed() {
             continue;
         }
-        objc2::rc::autoreleasepool(|_| {
-            let mask = match segmenter.segment(&frame.0) {
-                Ok(mask) => mask,
-                Err(error) => {
-                    if !warned {
-                        warned = true;
-                        log::warn!("Vision no pudo segmentar el frame: {}", error.localizedDescription());
-                    }
-                    return;
+        let mask = match segmenter.segment(&frame) {
+            Ok(mask) => mask,
+            Err(error) => {
+                if !warned {
+                    warned = true;
+                    log::warn!("No se pudo segmentar el frame: {error}");
                 }
-            };
-            if let Some(mask) = mask.and_then(|mask| matte.update(&mask, &frame)) {
-                output.publish(frame, mask);
+                continue;
             }
-        });
+        };
+        if let Some(mask) = mask.and_then(|mask| matte.update(&mask, &frame)) {
+            output.publish(frame, mask);
+        }
     }
 }
 
-/// Peso de la máscara nueva donde la imagen está quieta: Vision duda frame a
+/// Peso de la máscara nueva donde la imagen está quieta: el modelo duda frame a
 /// frame en lo ambiguo (el micro, un objeto con cara) y eso se ve como parpadeo.
 const STILL_WEIGHT: f32 = 0.2;
 /// Diferencia de luma (0-255) que se considera ruido del sensor…
@@ -100,8 +100,8 @@ struct Matte {
 }
 
 impl Matte {
-    /// Suaviza `mask` (OneComponent8 de Vision) con la luma de `frame` y la deja
-    /// en un `PixelBuffer` con IOSurface (lo que necesita Metal).
+    /// Suaviza `mask` (un canal, del modelo) con la luma de `frame` y la deja en
+    /// un `PixelBuffer` nuevo (el compositor la sube a la GPU).
     fn update(&mut self, mask: &PixelBuffer, frame: &PixelBuffer) -> Option<PixelBuffer> {
         let (w, h) = (mask.width(), mask.height());
         if w == 0 || h == 0 {
@@ -129,7 +129,7 @@ impl Matte {
         }
 
         if self.pool.is_none() {
-            self.pool = BufferPool::new(w as u32, h as u32, kCVPixelFormatType_OneComponent8, ColorMatrix::Bt709);
+            self.pool = BufferPool::new(w as u32, h as u32, GRAY8, ColorMatrix::Bt709);
         }
         let mut target = self.pool.as_ref()?.next_mut()?;
         if let Some(mut lock) = target.lock()
@@ -192,7 +192,7 @@ fn sample_luma(frame: &PixelBuffer, w: usize, h: usize, out: &mut Vec<u8>, colum
     }
     out.resize(w * h, 0);
     let planar = frame.is_planar();
-    let bgra = frame.pixel_format() == kCVPixelFormatType_32BGRA;
+    let bgra = frame.pixel_format() == platform::frame::BGRA;
     let Some(lock) = frame.lock_read() else { return false };
     let Some(plane) = lock.plane(0) else { return false };
     let stride = plane.stride;
@@ -228,10 +228,10 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "segmentación real con Vision"]
+    #[ignore = "segmentación real con Windows ML"]
     fn vision_pauses_and_resumes_with_mask_demand() {
         let input = Arc::new(FrameSlot::default());
-        let pool = BufferPool::new(640, 360, kCVPixelFormatType_32BGRA, ColorMatrix::Bt709).unwrap();
+        let pool = BufferPool::new(640, 360, platform::frame::BGRA, ColorMatrix::Bt709).unwrap();
         let mut frame = pool.next_mut().unwrap();
         frame.lock().unwrap().plane_mut(0).unwrap().data.fill(255);
         let frame = frame.into_shared();
@@ -284,12 +284,11 @@ mod tests {
     /// La rejilla de luma da exactamente lo mismo que muestrear píxel a píxel.
     #[test]
     fn luma_grid_matches_per_pixel_sampling() {
-        use objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
         let mut columns = LumaColumns::default();
-        for format in [kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange] {
+        for format in [platform::frame::BGRA, platform::frame::NV12_VIDEO] {
             let (fw, fh) = (643, 361);
             let mut fresh = BufferPool::new(fw as u32, fh as u32, format, ColorMatrix::Bt709).unwrap().next_mut().unwrap();
-            let planar = format != kCVPixelFormatType_32BGRA;
+            let planar = format != platform::frame::BGRA;
             let (bytes, stride) = {
                 let mut lock = fresh.lock().unwrap();
                 let plane = lock.plane_mut(0).unwrap();

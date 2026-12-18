@@ -73,13 +73,9 @@ impl Machine for System {
         if !Path::new(path).is_file() {
             return None;
         }
-        objc2::rc::autoreleasepool(|_| {
-            let (size, turn) = platform::av::Asset::open(path).video_geometry()?;
-            // Vídeos grabados en vertical: la transformación gira 90°.
-            let rotated = turn.b.abs() > 0.5 && turn.c.abs() > 0.5;
-            let (w, h) = if rotated { (size.height, size.width) } else { (size.width, size.height) };
-            (w > 0.0 && h > 0.0).then_some((w as f32, h as f32))
-        })
+        // Ya girado: los vídeos grabados en vertical salen en vertical.
+        let ((w, h), _) = platform::media::MediaFile::open(path).ok()?.video_geometry()?;
+        (w > 0 && h > 0).then_some((w as f32, h as f32))
     }
     fn countdown_size(&self, countdown: &Countdown) -> Option<(f32, f32)> {
         crate::engine::compositor::countdown_size(countdown)
@@ -87,19 +83,9 @@ impl Machine for System {
 }
 
 fn system_displays() -> Vec<ObsDisplay> {
-    use objc2_core_graphics::{CGDisplayCopyDisplayMode, CGDisplayMode};
-
-    platform::cg::active_displays()
+    platform::capture::displays()
         .into_iter()
-        .map(|id| {
-            let uuid = platform::cg::display_uuid(id);
-            let mode = CGDisplayCopyDisplayMode(id);
-            let pixels = (
-                CGDisplayMode::pixel_width(mode.as_deref()) as u32,
-                CGDisplayMode::pixel_height(mode.as_deref()) as u32,
-            );
-            ObsDisplay { id, uuid, pixels }
-        })
+        .map(|d| ObsDisplay { id: d.id, uuid: d.uuid, pixels: (d.width, d.height) })
         .collect()
 }
 
@@ -256,13 +242,6 @@ fn parse_size(text: &str) -> Option<(f32, f32)> {
     let (w, rest) = digits.split_once(['x', '×'])?;
     let h: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
     Some((w.parse().ok()?, h.parse().ok()?))
-}
-
-/// Escala con la que Midulive captura una pantalla: los recortes, en píxeles
-/// de la pantalla en OBS, pasan a píxeles de la captura.
-fn capture_fit(pixels: (f32, f32), canvas: (f32, f32)) -> f32 {
-    let pixels = (f64::from(pixels.0), f64::from(pixels.1));
-    platform::capture::capture_scale(pixels, (f64::from(canvas.0), f64::from(canvas.1))) as f32
 }
 
 fn platform_for(hint: &str, server: &str) -> Platform {
@@ -657,32 +636,60 @@ impl Importer<'_> {
         let unsupported = |what: &str| Mapped::Unsupported(format!("«{name}» ({what})"));
         let visual = |kind, native, crop_factor, opacity| Mapped::Visual { kind, native, crop_factor, opacity };
         match id {
-            "coreaudio_input_capture" => Mapped::Mic,
-            "coreaudio_output_capture" | "sck_audio_capture" => Mapped::SystemAudio,
-            "screen_capture" | "display_capture" | "window_capture" => {
-                let show_cursor = s["show_cursor"].as_bool().unwrap_or(true);
-                let kind = if id == "window_capture" { 1 } else if id == "display_capture" { 0 } else { s["type"].as_u64().unwrap_or(0) };
+            "coreaudio_input_capture" | "wasapi_input_capture" => Mapped::Mic,
+            "coreaudio_output_capture" | "sck_audio_capture" | "wasapi_output_capture" => Mapped::SystemAudio,
+            "wasapi_process_output_capture" => unsupported("audio de una sola aplicación"),
+            "game_capture" if s["capture_mode"].as_str() != Some("window") => {
+                unsupported("captura de juego: usa una captura de pantalla o de ventana")
+            }
+            "screen_capture" | "display_capture" | "monitor_capture" | "window_capture" | "game_capture" => {
+                // OBS en Windows guarda el cursor en `capture_cursor` (pantalla) o `cursor` (ventana).
+                let show_cursor =
+                    s["show_cursor"].as_bool().or(s["capture_cursor"].as_bool()).or(s["cursor"].as_bool()).unwrap_or(true);
+                let kind = match id {
+                    "window_capture" | "game_capture" => 1,
+                    "display_capture" | "monitor_capture" => 0,
+                    _ => s["type"].as_u64().unwrap_or(0),
+                };
                 match kind {
                     0 => {
-                        let Some(display) = self.display(name, s["display_uuid"].as_str()) else {
+                        // En Windows, `monitor_id` es la ruta del monitor: la misma que usa Midulive.
+                        let wanted = s["display_uuid"].as_str().or(s["monitor_id"].as_str());
+                        let Some(display) = self.display(name, wanted) else {
                             return unsupported("no hay pantallas");
                         };
                         let pixels = (display.pixels.0 as f32, display.pixels.1 as f32);
-                        let fit = capture_fit(pixels, self.canvas);
                         let opacity = self.opacity(source);
                         let uuid = (!display.uuid.is_empty()).then(|| display.uuid.clone());
                         let kind = SourceKind::Display { display_id: display.id, show_cursor, uuid };
-                        visual(kind, Some(pixels), (fit, fit), opacity)
+                        visual(kind, Some(pixels), (1.0, 1.0), opacity)
                     }
                     1 => {
                         let window_id = s["window"].as_u64().unwrap_or(0) as u32;
-                        let title = s["window_name"].as_str().unwrap_or("").to_string();
+                        let title = s["window_name"]
+                            .as_str()
+                            .map(str::to_string)
+                            .or_else(|| s["window"].as_str().map(window_title))
+                            .unwrap_or_default();
                         self.note(format!("«{name}»: captura de ventana importada; vuelve a elegir la ventana (los ids cambian al reiniciar las apps)"));
                         let opacity = self.opacity(source);
                         visual(SourceKind::Window { window_id, title }, None, (1.0, 1.0), opacity)
                     }
                     _ => unsupported("captura de aplicación"),
                 }
+            }
+            "dshow_input" => {
+                // «Nombre:ruta del dispositivo» de DirectShow. La ruta es la de Media
+                // Foundation salvo la clase de interfaz del final.
+                let setting = s["video_device_id"].as_str().unwrap_or("");
+                let (device, path) = setting.split_once(':').unwrap_or((setting, ""));
+                let found = self.machine.cameras().into_iter().find(|id| !path.is_empty() && same_device(id, path));
+                if found.is_none() {
+                    self.note(format!("«{name}»: la cámara {device} no está conectada ahora"));
+                }
+                let native = s["resolution"].as_str().and_then(parse_size).unwrap_or((1920.0, 1080.0));
+                let opacity = self.opacity(source);
+                visual(SourceKind::Camera { device_id: found.unwrap_or_default() }, Some(native), (1.0, 1.0), opacity)
             }
             "macos-avcapture" | "macos-avcapture-fast" | "av_capture_input" | "av_capture_input_v2" => {
                 let device_id = s["device"].as_str().unwrap_or("").to_string();
@@ -718,15 +725,17 @@ impl Importer<'_> {
                 let opacity = self.opacity(source) * alpha;
                 visual(SourceKind::Color { rgb }, Some(native), (1.0, 1.0), opacity)
             }
-            "text_ft2_source" | "text_ft2_source_v2" => {
-                let from_file = s["from_file"].as_bool() == Some(true);
+            "text_ft2_source" | "text_ft2_source_v2" | "text_gdiplus" | "text_gdiplus_v2" | "text_gdiplus_v3" => {
+                // FreeType (macOS y Linux) y GDI+ (Windows) guardan lo mismo con otros nombres.
+                let gdi = id.starts_with("text_gdiplus");
+                let from_file = s[if gdi { "read_from_file" } else { "from_file" }].as_bool() == Some(true);
                 let text = if from_file {
-                    s["text_file"].as_str().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
+                    s[if gdi { "file" } else { "text_file" }].as_str().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
                 } else {
                     s["text"].as_str().unwrap_or("").to_string()
                 };
                 let size = f32_of(&s["font"]["size"]).unwrap_or(32.0);
-                let (rgb, _) = obs_color(&s["color1"]).unwrap_or((0xFFFFFF, 1.0));
+                let (rgb, _) = obs_color(&s[if gdi { "color" } else { "color1" }]).unwrap_or((0xFFFFFF, 1.0));
                 if let Some(face) = s["font"]["face"].as_str() {
                     self.note(format!("«{name}»: la tipografía {face} no se importa (se usa la del sistema)"));
                 }
@@ -1125,12 +1134,20 @@ pub fn cli(args: &[String]) -> i32 {
 
 /// ¿Hay otra instancia de Midulive (la app, no esta orden) en marcha?
 fn app_running() -> bool {
-    let own = std::process::id().to_string();
-    std::process::Command::new("pgrep")
-        .args(["-x", "midulive"])
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).lines().any(|pid| pid.trim() != own))
-        .unwrap_or(false)
+    platform::process::others_running("midulive.exe")
+}
+
+/// Título de la ventana de un ajuste `window` de OBS en Windows
+/// («título:clase:ejecutable», con los `:` del título como `#3A`).
+fn window_title(setting: &str) -> String {
+    setting.split(':').next().unwrap_or_default().replace("#3A", ":").replace("#22", "#")
+}
+
+/// ¿Son el mismo dispositivo dos rutas de Windows que sólo difieren en la clase
+/// de interfaz (`#{…}\global`) del final?
+fn same_device(a: &str, b: &str) -> bool {
+    let base = |path: &str| path.rsplit_once("#{").map_or(path, |(base, _)| base).to_ascii_lowercase();
+    base(a) == base(b)
 }
 
 fn print_report(result: &Import) {
@@ -1434,10 +1451,11 @@ mod tests {
         assert_eq!(platform_for("", "rtmps://fa723fc1b171.global-contribute.live-video.net"), Platform::Kick);
         assert_eq!(platform_for("Facebook Live", "rtmps://live-api-s.facebook.com:443/rtmp/"), Platform::Facebook);
         assert_eq!(platform_for("", "rtmps://live-api-s.facebook.com:443/rtmp/"), Platform::Facebook);
-        // La captura llega al menos a 4K aunque el lienzo sea menor.
-        assert_eq!(capture_fit((3840.0, 2160.0), (1920.0, 1080.0)), 1.0);
-        assert_eq!(capture_fit((5120.0, 2880.0), (1920.0, 1080.0)), 0.75);
-        assert_eq!(capture_fit((5120.0, 2880.0), (7680.0, 4320.0)), 1.0);
+        assert!(same_device(
+            r"\\?\usb#vid_046d&pid_0825&mi_00#7&1b8&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global",
+            r"\\?\USB#VID_046D&PID_0825&MI_00#7&1b8&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global",
+        ));
+        assert_eq!(window_title("Twitch#3A Chat:Chrome_WidgetWin_1:chrome.exe"), "Twitch: Chat");
         let ini = Ini::parse("\u{feff}[A]\nk = v\n;c\n[B]\nn=2\nempty=\n");
         assert_eq!((ini.get("A", "k"), ini.num("B", "n"), ini.get("B", "empty")), (Some("v"), Some(2.0), None));
     }

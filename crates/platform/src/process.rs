@@ -110,6 +110,31 @@ pub fn is_alive(pid: u32) -> bool {
     }
 }
 
+/// ¿Hay otro proceso (que no sea éste) con el ejecutable `exe` («midulive.exe»)?
+pub fn others_running(exe: &str) -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let own = std::process::id();
+    // SAFETY: instantánea propia que se cierra antes de salir; la entrada es
+    // local y lleva su tamaño en el primer campo.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = false;
+        let mut ok = Process32FirstW(snapshot, &mut entry).is_ok();
+        while ok {
+            if entry.th32ProcessID != own && crate::from_wide(&entry.szExeFile).eq_ignore_ascii_case(exe) {
+                found = true;
+                break;
+            }
+            ok = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
 /// Versión de Windows («10.0.26100»), leída del propio kernel: `GetVersionEx`
 /// miente a los ejecutables sin manifiesto de compatibilidad.
 pub fn os_version() -> String {
@@ -277,6 +302,26 @@ impl Drop for Activity {
         let restore = if self.previous.0 == 0 { ES_CONTINUOUS } else { self.previous | ES_CONTINUOUS };
         // SAFETY: sin punteros.
         unsafe { SetThreadExecutionState(restore) };
+    }
+}
+
+/// Idiomas de la interfaz preferidos por el usuario, en orden («es-ES», «en-US»…).
+pub fn preferred_languages() -> Vec<String> {
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut count, mut len) = (0u32, 0u32);
+    // SAFETY: primero se pide el tamaño (sin búfer); después se pasa uno de ese
+    // tamaño. El resultado es una lista de cadenas separadas por nulos.
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut len).is_err() || len == 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![0u16; len as usize];
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(windows_core::PWSTR(buf.as_mut_ptr())), &mut len)
+            .is_err()
+        {
+            return Vec::new();
+        }
+        buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
     }
 }
 

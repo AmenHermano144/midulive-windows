@@ -6,7 +6,7 @@ use super::main_view::MainView;
 use super::{palette, settings};
 use crate::config::EncoderKind;
 use crate::engine::Stats;
-use crate::engine::gpu::{self, EncoderStatus, Finding, Fix, Level, Renderer, Thermal};
+use crate::engine::gpu::{self, EncoderStatus, Finding, Fix, Level, Renderer};
 use crate::i18n::tr;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::tooltip::Tooltip;
@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, Window
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-const BATTERY_SETTINGS: &str = "x-apple.systempreferences:com.apple.Battery-Settings.extension";
+const BATTERY_SETTINGS: &str = "ms-settings:batterysaver";
 
 fn color(level: Level, _cx: &App) -> Hsla {
     match level {
@@ -39,7 +39,7 @@ pub fn status_item(main: &Entity<MainView>, cx: &App) -> Stateful<Div> {
     let found = findings(s, m.config.output.encoder);
     let level = gpu::level(&found);
     let text = match (&s.gpu.renderer, s.gpu.utilization) {
-        (Renderer::Failed, _) => tr("GPU: sin Metal", "GPU: no Metal").to_string(),
+        (Renderer::Failed, _) => tr("GPU: sin Direct3D", "GPU: no Direct3D").to_string(),
         (_, Some(u)) => trf!("GPU {u:.0} %", "GPU {u:.0}%"),
         (_, None) => "GPU".to_string(),
     };
@@ -129,8 +129,8 @@ fn panel_body(main: &Entity<MainView>, cx: &App) -> Div {
                 .text_xs()
                 .text_color(theme.muted_foreground)
                 .child(tr(
-                    "Captura, composición, preview y codificación comparten buffers de GPU (IOSurface): el vídeo no pasa por la CPU mientras todo esté en verde.",
-                    "Capture, compositing, preview and encoding share GPU buffers (IOSurface): video never goes through the CPU while everything is green.",
+                    "Captura, composición y codificación comparten texturas de la GPU (Direct3D 11): el vídeo no pasa por la CPU mientras todo esté en verde.",
+                    "Capture, compositing and encoding share GPU textures (Direct3D 11): video never goes through the CPU while everything is green.",
                 )),
         )
 }
@@ -149,9 +149,9 @@ fn stages(s: &Stats, configured: EncoderKind, cx: &App) -> Div {
             .when_some(level, |el, level| el.child(dot(level, cx)))
     };
     let (composition, composition_level) = match &s.gpu.renderer {
-        Renderer::Metal { name, .. } => (format!("Metal · {name}"), Level::Ok),
+        Renderer::Direct3D { name, .. } => (format!("Direct3D 11 · {name}"), Level::Ok),
         Renderer::Pending => (tr("Sin componer todavía", "Not compositing yet").into(), Level::Ok),
-        Renderer::Failed => (tr("Sin GPU: no se pudo crear el dispositivo Metal", "No GPU: could not create the Metal device").into(), Level::Bad),
+        Renderer::Failed => (tr("Sin GPU: no se pudo crear el dispositivo Direct3D 11", "No GPU: could not create the Direct3D 11 device").into(), Level::Bad),
     };
     let encoder_rows: Vec<Div> = if s.encoders.is_empty() {
         let level = if configured == EncoderKind::H264Software { Level::Warn } else { Level::Ok };
@@ -178,12 +178,6 @@ fn stages(s: &Stats, configured: EncoderKind, cx: &App) -> Div {
         (Some(u), Some(avg)) => (trf!("{u:.0} % en todo el sistema", "{u:.0}% system-wide"), Some(if avg >= gpu::BUSY_PERCENT { Level::Warn } else { Level::Ok })),
         _ => (tr("No disponible", "Not available").to_string(), None),
     };
-    let thermal = match s.gpu.thermal {
-        Thermal::Nominal => ("Normal", Level::Ok),
-        Thermal::Fair => (tr("Algo elevada", "Slightly elevated"), Level::Ok),
-        Thermal::Serious => (tr("Alta: macOS reduce el rendimiento", "High: macOS reduces performance"), Level::Warn),
-        Thermal::Critical => (tr("Crítica: macOS reduce mucho el rendimiento", "Critical: macOS greatly reduces performance"), Level::Bad),
-    };
     v_flex()
         .text_sm()
         .child(row(tr("Composición", "Compositing"), composition, Some(composition_level)))
@@ -194,9 +188,8 @@ fn stages(s: &Stats, configured: EncoderKind, cx: &App) -> Div {
         ))
         .children(encoder_rows)
         .child(row(tr("Uso de GPU", "GPU usage"), usage.0, usage.1))
-        .child(row(tr("Temperatura", "Temperature"), thermal.0.into(), Some(thermal.1)))
         .child(row(
-            tr("Bajo consumo", "Low Power Mode"),
+            tr("Ahorro de batería", "Battery saver"),
             if s.gpu.low_power_mode { tr("Activado", "On").into() } else { tr("Desactivado", "Off").into() },
             Some(if s.gpu.low_power_mode { Level::Warn } else { Level::Ok }),
         ))
@@ -204,13 +197,13 @@ fn stages(s: &Stats, configured: EncoderKind, cx: &App) -> Div {
 
 fn encoder_name(kind: EncoderKind, status: Option<&EncoderStatus>) -> String {
     let base = match kind {
-        EncoderKind::H264Hardware => "VideoToolbox H.264",
-        EncoderKind::HevcHardware => "VideoToolbox HEVC",
-        EncoderKind::H264Software => tr("VideoToolbox H.264 por software (CPU)", "VideoToolbox H.264 software (CPU)"),
+        EncoderKind::H264Hardware => "H.264 (Media Foundation)",
+        EncoderKind::HevcHardware => "HEVC (Media Foundation)",
+        EncoderKind::H264Software => tr("H.264 por software de Microsoft (CPU)", "Microsoft H.264 software (CPU)"),
     };
     match (kind, status.and_then(|s| s.hardware)) {
         (EncoderKind::H264Software, _) => base.into(),
-        (_, Some(true)) => format!("{base} · hardware (Media Engine)"),
+        (_, Some(true)) => format!("{base} · {}", tr("gráfica", "graphics card")),
         (_, Some(false)) => trf!("{base} · ¡en la CPU!", "{base} · on the CPU!"),
         (_, None) => format!("{base} · hardware"),
     }

@@ -4,9 +4,8 @@
 //! [--resync] resincroniza dos veces durante la emisión de prueba.
 //! [--chat MS] añade la fuente «Chat» con un mensaje cada MS milisegundos (0 = sin mensajes).
 //! [--browser URL] [--effects] [--remove-bg] [--vertical] [--transition] [--snapshot RUTA.png]
-//! [--measure-metal] tiempo GPU acumulado en ns y número de previews escalados.
-//! [--image RUTA] añade un logo, [--cover] tapa el vídeo, [--reveal] quita la cartela a mitad, [--browser-adaptive] espacia capturas.
-//! [--show-notifications] captura la pantalla sin ocultar los avisos de macOS.
+//! [--measure-gpu] tiempo de los envíos a la GPU acumulado en ns y número de previews escalados.
+//! [--image RUTA] añade un logo, [--cover] tapa el vídeo, [--reveal] quita la cartela a mitad.
 
 use crate::config::{Config, Destination, EncoderKind, Platform, Scene, Source, SourceKind};
 use crate::engine::Engine;
@@ -14,10 +13,10 @@ use crate::{arg_value, flag};
 use std::time::Duration;
 
 pub fn run(args: &[String]) -> i32 {
-    use crate::engine::compositor::{MEASURE_METAL, METAL_NS, SCALED_PREVIEWS};
+    use crate::engine::compositor::{GPU_NS, MEASURE_GPU, SCALED_PREVIEWS};
     use std::sync::atomic::Ordering::Relaxed;
-    let measure = flag(args, "--measure-metal");
-    MEASURE_METAL.store(measure, Relaxed);
+    let measure = flag(args, "--measure-gpu");
+    MEASURE_GPU.store(measure, Relaxed);
     let mut config = Config::default();
     let (width, height, fps, kbps) = if flag(args, "--1080p60") {
         (1920, 1080, 60, 6000)
@@ -33,8 +32,6 @@ pub fn run(args: &[String]) -> i32 {
     config.output.record_dir = std::env::temp_dir().join("midulive-selftest").to_string_lossy().to_string();
     config.audio.mic_enabled = false;
     config.audio.system_enabled = false;
-    // Para comparar el coste de ocultar los avisos de macOS en la captura.
-    config.hide_notifications = !flag(args, "--show-notifications");
     if flag(args, "--hevc") {
         config.output.encoder = EncoderKind::HevcHardware;
     }
@@ -98,14 +95,13 @@ pub fn run(args: &[String]) -> i32 {
     }
     if flag(args, "--list") {
         use crate::engine::devices;
-        println!("permiso de pantalla: {}", devices::screen_permission());
         println!("contenido: {:#?}", devices::list_shareable());
         println!("cámaras: {:?}", devices::list_cameras());
         println!("micrófonos: {:?}", devices::list_microphones());
         return 0;
     }
     if flag(args, "--display") {
-        // La pantalla pedida o la primera que ofrezca ScreenCaptureKit (puede no
+        // La pantalla pedida o la primera que ofrezca Windows (puede no
         // estar la principal: dormida o apagada).
         use crate::engine::devices;
         let display_id = arg_value(args, "--display-id").and_then(|id| id.parse().ok())
@@ -163,7 +159,6 @@ pub fn run(args: &[String]) -> i32 {
         if let Some(fps) = arg_value(args, "--browser-fps").and_then(|v| v.parse().ok()) {
             browser.fps = fps;
         }
-        browser.adaptive_fps = flag(args, "--browser-adaptive");
         scene.sources.push(Source::new("Navegador", SourceKind::Browser(browser), canvas));
     }
     let chat_ms: Option<u64> = arg_value(args, "--chat").and_then(|v| v.parse().ok());
@@ -333,7 +328,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         if measure {
-            println!("metal t={:.6} ns={} previews={}", start.elapsed().as_secs_f64(), METAL_NS.load(Relaxed), SCALED_PREVIEWS.load(Relaxed));
+            println!("gpu t={:.6} ns={} previews={}", start.elapsed().as_secs_f64(), GPU_NS.load(Relaxed), SCALED_PREVIEWS.load(Relaxed));
         }
         let s = engine.stats();
         let levels = engine.levels();
@@ -386,7 +381,7 @@ fn save_png(frame: Option<crate::engine::sys::PixelBuffer>, path: &str) {
         eprintln!("sin frame para {path}");
         return;
     };
-    match platform::ci::write_png(&frame, path) {
+    match platform::draw::write_png(&frame, path) {
         Ok(()) => println!("PNG {path}"),
         Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
     }

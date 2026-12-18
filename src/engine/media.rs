@@ -1,13 +1,10 @@
-//! Fuente de vídeo: decodifica un archivo con AVAssetReader (VideoToolbox por
-//! hardware) en su propio hilo y publica cada fotograma a su hora. El audio
+//! Fuente de vídeo: decodifica un archivo con Media Foundation (en la GPU si
+//! se puede) en su propio hilo y publica cada fotograma a su hora. El audio
 //! entra en el mezclador como una entrada más, al mismo reloj que la imagen.
 
 use super::audio::{AudioInput, BLOCK_FRAMES, SAMPLE_RATE};
 use super::capture::FrameSlot;
-use objc2::rc::autoreleasepool;
-use objc2_core_media::CMSampleBuffer;
-use platform::av::{Asset, Reader};
-use platform::cm::{SampleBufferExt, seconds};
+use platform::media::{MediaFile, Reader};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -84,7 +81,7 @@ fn play(path: &str, slot: &FrameSlot, control: &VideoControl, cancelled: &Atomic
     if path.is_empty() {
         return;
     }
-    // Un disco externo que aún no se ha montado (o iCloud descargando el
+    // Un disco externo que aún no se ha montado (o OneDrive descargando el
     // archivo) no deja la fuente vacía para siempre: se espera a que aparezca.
     let mut warned = false;
     while !std::path::Path::new(path).is_file() {
@@ -96,7 +93,13 @@ fn play(path: &str, slot: &FrameSlot, control: &VideoControl, cancelled: &Atomic
             return;
         }
     }
-    let asset = Asset::open(path);
+    let asset = match MediaFile::open(path) {
+        Ok(asset) => asset,
+        Err(e) => {
+            log::warn!("No se pudo abrir el vídeo {path}: {e}");
+            return;
+        }
+    };
     let duration = asset.duration_secs();
     // Una duración absurda (archivo dañado) desbordaría `origin + duration`: se
     // trata como desconocida.
@@ -130,10 +133,10 @@ fn play(path: &str, slot: &FrameSlot, control: &VideoControl, cancelled: &Atomic
         } else if !with_video && !has_audio {
             wait_inactive(origin, duration, &needs_image, cancelled)
         } else {
-            autoreleasepool(|_| match open(&asset, start, with_video) {
+            match open(&asset, start, with_video) {
                 Some(pass) => run_pass(&pass, origin, audio_from, slot, control, cancelled, &needs_image, with_video),
                 None => PassEnd::Finished { produced: false },
-            })
+            }
         };
         if cancelled.load(Ordering::Relaxed) {
             break;
@@ -147,7 +150,7 @@ fn play(path: &str, slot: &FrameSlot, control: &VideoControl, cancelled: &Atomic
             }
             // Retomada a mitad, puede no quedar nada que leer: no es un fallo.
             PassEnd::Finished { produced: false } if start.is_zero() => {
-                // Un archivo que no se puede leer ahora (disco externo dormido, iCloud
+                // Un archivo que no se puede leer ahora (disco externo dormido, OneDrive
                 // descargándolo) puede volver: se reintenta cada vez más espaciado
                 // (hasta 30 s) en vez de dejar la fuente congelada para siempre.
                 failures += 1;
@@ -205,7 +208,7 @@ fn wait_inactive(origin: Instant, duration: Duration, needs_image: &impl Fn() ->
 }
 
 /// Lector desde `start` (posición en el archivo), con imagen sólo si `with_video`.
-fn open(asset: &Asset, start: Duration, with_video: bool) -> Option<Pass> {
+fn open(asset: &MediaFile, start: Duration, with_video: bool) -> Option<Pass> {
     // PCM float32 intercalado a 48 kHz estéreo: el formato del mezclador.
     match asset.reader(start, with_video, SAMPLE_RATE, CHANNELS as u32) {
         Ok(pass) => Some(pass),
@@ -214,19 +217,6 @@ fn open(asset: &Asset, start: Duration, with_video: bool) -> Option<Pass> {
             None
         }
     }
-}
-
-/// Segundos de presentación de una muestra (0 si no lo trae o está dañado).
-fn pts(sample: &CMSampleBuffer) -> Duration {
-    let secs = seconds(sample.pts());
-    let valid = secs.is_finite() && (0.0..MAX_DURATION_SECS).contains(&secs);
-    Duration::from_secs_f64(if valid { secs } else { 0.0 })
-}
-
-/// PCM float32 intercalado de una muestra de audio, en `data` (se reutiliza
-/// su memoria de una muestra a la siguiente).
-fn pcm_into(sample: &CMSampleBuffer, data: &mut Vec<f32>) {
-    sample.copy_f32(data);
 }
 
 /// Reproduce (lo que queda de) una pasada con el reloj empezando en `origin`.
@@ -256,9 +246,7 @@ fn run_pass(
             let at = origin.elapsed();
             return PassEnd::Switch { at, audio_at: audio_at.max(at) };
         }
-        // Un pool por vuelta: lo que AVFoundation autolibera al leer muestras se
-        // suelta enseguida y no se acumula durante toda la pasada (vídeos largos).
-        let Some(wake) = autoreleasepool(|_| {
+        let wake = (|| {
             let elapsed = origin.elapsed();
             // Audio: se entrega lo que cae antes de `elapsed + AUDIO_LEAD`.
             let horizon = elapsed + AUDIO_LEAD;
@@ -266,14 +254,14 @@ fn run_pass(
                 if audio_pos >= audio.len() {
                     match pass.next_audio() {
                         Some(sample) => {
-                            audio_at = pts(&sample);
+                            audio_at = sample.pts;
                             let keep_from = elapsed.saturating_sub(Duration::from_secs_f64(BLOCK_FRAMES as f64 * frame_secs))
                                 .max(audio_from);
-                            let length = (sample.sample_count() as f64 * frame_secs).min(MAX_DURATION_SECS);
+                            let length = (sample.frames as f64 * frame_secs).min(MAX_DURATION_SECS);
                             if audio_at.saturating_add(Duration::from_secs_f64(length)) <= keep_from {
                                 continue;
                             }
-                            pcm_into(&sample, &mut audio);
+                            audio = sample.data;
                             audio_pos = 0;
                             if audio_at < keep_from {
                                 let frames = ((keep_from - audio_at).as_secs_f64() / frame_secs) as usize;
@@ -305,18 +293,17 @@ fn run_pass(
             // sustituidas. Acota el trabajo de vídeo entre dos entregas de audio.
             let video_budget = Instant::now() + Duration::from_millis(5);
             while let Some(sample) = next_frame.take() {
-                let time = pts(&sample);
+                let time = sample.pts;
                 let elapsed = origin.elapsed();
                 if time > elapsed + VIDEO_LEAD {
                     next_frame = Some(sample);
                     break;
                 }
                 next_frame = pass.next_video();
-                if next_frame.as_ref().is_none_or(|next| pts(next) > origin.elapsed())
-                    && let Some(image) = sample.image()
+                if next_frame.as_ref().is_none_or(|next| next.pts > origin.elapsed())
                     && let Some(when) = origin.checked_add(time)
                 {
-                    slot.schedule(when, image);
+                    slot.schedule(when, sample.frame);
                     produced = true;
                 }
                 if Instant::now() >= video_budget {
@@ -329,7 +316,7 @@ fn run_pass(
             // Duerme hasta lo siguiente que toque (fotograma o bloque de audio).
             let mut wake = MAX_WAIT;
             if let Some(sample) = &next_frame {
-                wake = wake.min(pts(sample).saturating_sub(elapsed + VIDEO_LEAD));
+                wake = wake.min(sample.pts.saturating_sub(elapsed + VIDEO_LEAD));
             }
             if !audio_done {
                 // Se rellena cuando el audio entregado baja de `AUDIO_REFILL` por
@@ -338,7 +325,8 @@ fn run_pass(
                 wake = wake.min(audio_at.saturating_sub(origin.elapsed() + AUDIO_REFILL));
             }
             Some(wake)
-        }) else {
+        })();
+        let Some(wake) = wake else {
             break;
         };
         std::thread::sleep(wake.max(Duration::from_millis(1)));

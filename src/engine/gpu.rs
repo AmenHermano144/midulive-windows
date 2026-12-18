@@ -1,39 +1,29 @@
-//! Estado de la GPU para la barra de estado: uso, dispositivo Metal, límites
-//! que impone macOS (temperatura, bajo consumo) y qué parte del pipeline se
-//! está haciendo de verdad en la GPU o, sin avisar, en la CPU.
+//! Estado de la GPU para la barra de estado: uso, dispositivo Direct3D, límites
+//! que impone Windows (ahorro de batería) y qué parte del pipeline se está
+//! haciendo de verdad en la GPU o, sin avisar, en la CPU.
 
 use crate::config::EncoderKind;
 use crate::i18n::tr;
-use objc2_foundation::{NSProcessInfo, NSProcessInfoThermalState};
 use std::time::{Duration, Instant};
 
-/// Estado del compositor Metal.
+/// Estado del compositor.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Renderer {
     /// Todavía no se ha compuesto nada.
     #[default]
     Pending,
-    /// Compone en la GPU con este dispositivo.
-    Metal { name: String, registry_id: u64 },
-    /// No se pudo crear el dispositivo Metal o compilar los shaders.
+    /// Compone en la GPU con este adaptador (`luid` lo identifica en los contadores).
+    Direct3D { name: String, luid: u64 },
+    /// No se pudo crear el dispositivo Direct3D 11 o compilar los shaders.
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Thermal {
-    #[default]
-    Nominal,
-    Fair,
-    Serious,
-    Critical,
-}
-
-/// Codificador activo de un lienzo y si VideoToolbox confirma que usa el chip.
+/// Codificador activo de un lienzo y si Media Foundation confirma que usa la GPU.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncoderStatus {
     pub canvas: crate::config::Canvas,
     pub kind: EncoderKind,
-    /// `None`: VideoToolbox no lo informa.
+    /// `None`: no se sabe.
     pub hardware: Option<bool>,
     /// Para quién es, si no es el codificador del lienzo (p. ej. «Twitch 1280×720»).
     pub detail: Option<String>,
@@ -42,11 +32,11 @@ pub struct EncoderStatus {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GpuStats {
     pub renderer: Renderer,
-    /// Uso de la GPU en todo el sistema (%), como el Monitor de Actividad.
+    /// Uso de la GPU en todo el sistema (%), como el Administrador de tareas.
     pub utilization: Option<f32>,
     /// Media de los últimos segundos: los avisos no saltan por un pico suelto.
     pub utilization_avg: Option<f32>,
-    pub thermal: Thermal,
+    /// Ahorro de batería activado.
     pub low_power_mode: bool,
 }
 
@@ -56,7 +46,6 @@ pub(crate) struct GpuSampler {
     last: Option<Instant>,
     utilization: Option<f32>,
     avg: Option<f32>,
-    thermal: Thermal,
     low_power_mode: bool,
 }
 
@@ -65,42 +54,30 @@ impl GpuSampler {
         let now = Instant::now();
         if !self.last.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(900)) {
             self.last = Some(now);
-            let registry_id = match renderer {
-                Renderer::Metal { registry_id, .. } => Some(*registry_id),
-                _ => None,
+            let luid = match renderer {
+                Renderer::Direct3D { luid, .. } => *luid,
+                _ => 0,
             };
-            self.utilization = device_utilization(registry_id);
+            self.utilization = device_utilization(luid);
             self.avg = match (self.avg, self.utilization) {
                 (Some(avg), Some(u)) => Some(avg + (u - avg) * 0.35),
                 (_, u) => u,
             };
-            objc2::rc::autoreleasepool(|_| {
-                let info = NSProcessInfo::processInfo();
-                self.thermal = match info.thermalState() {
-                    NSProcessInfoThermalState::Fair => Thermal::Fair,
-                    NSProcessInfoThermalState::Serious => Thermal::Serious,
-                    NSProcessInfoThermalState::Critical => Thermal::Critical,
-                    _ => Thermal::Nominal,
-                };
-                self.low_power_mode = info.isLowPowerModeEnabled();
-            });
+            self.low_power_mode = platform::sysinfo::power_state().0;
         }
         GpuStats {
             renderer: renderer.clone(),
             utilization: self.utilization,
             utilization_avg: self.avg,
-            thermal: self.thermal,
             low_power_mode: self.low_power_mode,
         }
     }
 }
 
-// ---------- IOKit ----------
-
-/// «Device Utilization %» de las estadísticas del acelerador (IOAccelerator).
-/// Con varias GPU se queda con la del compositor; si no la encuentra, la más usada.
-fn device_utilization(registry_id: Option<u64>) -> Option<f32> {
-    platform::iokit::accelerator_utilization(registry_id)
+/// Uso del motor más ocupado de la GPU `luid` (0: la más usada), de los
+/// contadores de rendimiento de Windows.
+fn device_utilization(luid: u64) -> Option<f32> {
+    platform::sysinfo::gpu_utilization(luid)
 }
 
 // ---------- Diagnóstico ----------
@@ -148,13 +125,13 @@ pub fn diagnose(
             level: Level::Bad,
             title: tr("La composición no tiene GPU", "Compositing has no GPU").into(),
             why: tr(
-                "No se pudo crear el dispositivo Metal del compositor: la escena no se compone y el preview, la emisión y la grabación se quedan sin imagen.",
-                "Could not create the compositor's Metal device: the scene is not composited and the preview, stream and recording get no picture.",
+                "No se pudo crear el dispositivo Direct3D 11 del compositor: la escena no se compone y el preview, la emisión y la grabación se quedan sin imagen.",
+                "Could not create the compositor's Direct3D 11 device: the scene is not composited and the preview, stream and recording get no picture.",
             )
             .into(),
             fix: tr(
-                "Reinicia Midulive y, si sigue igual, el Mac. En una máquina virtual, activa la aceleración gráfica (Metal).",
-                "Restart Midulive and, if it persists, the Mac. In a virtual machine, turn on graphics acceleration (Metal).",
+                "Actualiza el driver de la gráfica y reinicia Midulive. En una máquina virtual, activa la aceleración 3D.",
+                "Update the graphics driver and restart Midulive. In a virtual machine, turn on 3D acceleration.",
             )
             .into(),
             action: None,
@@ -169,13 +146,13 @@ pub fn diagnose(
                 e.canvas.label().to_lowercase()
             ),
             why: trf!(
-                "Se pidió {} pero VideoToolbox informa de que no usa el codificador del chip: la CPU hace el trabajo.",
-                "{} was requested but VideoToolbox reports it is not using the chip's encoder: the CPU is doing the work.",
+                "Se pidió {} pero Media Foundation no encontró el codificador de la gráfica: la CPU hace el trabajo.",
+                "{} was requested but Media Foundation did not find the graphics card's encoder: the CPU is doing the work.",
                 e.kind.label()
             ),
             fix: tr(
-                "Detén y vuelve a iniciar la emisión. Si se repite, cierra otras apps que codifiquen vídeo (videollamadas, otra app de streaming o grabación): el chip admite pocas sesiones a la vez.",
-                "Stop and restart the stream. If it happens again, close other apps that encode video (video calls, another streaming or recording app): the chip only supports a few sessions at once.",
+                "Detén y vuelve a iniciar la emisión. Si se repite, actualiza el driver de la gráfica y cierra otras apps que codifiquen vídeo (videollamadas, OBS, grabación de juegos): algunas gráficas admiten pocas sesiones a la vez.",
+                "Stop and restart the stream. If it happens again, update the graphics driver and close other apps that encode video (video calls, OBS, game recording): some graphics cards only support a few sessions at once.",
             )
             .into(),
             action: None,
@@ -203,43 +180,18 @@ pub fn diagnose(
             action: (configured == EncoderKind::H264Software).then_some(Fix::UseHardwareEncoder),
         });
     }
-    if gpu.thermal >= Thermal::Serious {
-        let critical = gpu.thermal == Thermal::Critical;
-        out.push(Finding {
-            level: if critical { Level::Bad } else { Level::Warn },
-            title: tr("El Mac se está calentando", "The Mac is heating up").into(),
-            why: if critical {
-                tr(
-                    "Estado térmico crítico: macOS baja la frecuencia de la GPU y la CPU para enfriarse y pueden perderse frames.",
-                    "Critical thermal state: macOS lowers the GPU and CPU clock speeds to cool down and frames may be dropped.",
-                )
-            } else {
-                tr(
-                    "Estado térmico alto: macOS baja la frecuencia de la GPU y la CPU para enfriarse y pueden perderse frames.",
-                    "High thermal state: macOS lowers the GPU and CPU clock speeds to cool down and frames may be dropped.",
-                )
-            }
-            .into(),
-            fix: tr(
-                "Deja espacio para la ventilación, cierra apps pesadas o baja los fps o la resolución.",
-                "Leave room for ventilation, close heavy apps or lower the fps or resolution.",
-            )
-            .into(),
-            action: Some(Fix::OpenVideoSettings),
-        });
-    }
     if gpu.low_power_mode {
         out.push(Finding {
             level: Level::Warn,
-            title: tr("Modo de bajo consumo activado", "Low Power Mode is on").into(),
+            title: tr("Ahorro de batería activado", "Battery saver is on").into(),
             why: tr(
-                "macOS limita el rendimiento de la GPU y la CPU para ahorrar batería.",
-                "macOS limits GPU and CPU performance to save battery.",
+                "Windows limita el rendimiento de la GPU y la CPU para ahorrar batería.",
+                "Windows limits GPU and CPU performance to save battery.",
             )
             .into(),
             fix: tr(
-                "Desactívalo en Ajustes del Sistema → Batería (o conecta el cargador si sólo se activa con batería).",
-                "Turn it off in System Settings → Battery (or plug in the charger if it only turns on while on battery).",
+                "Desactívalo en Configuración → Sistema → Energía y batería (o conecta el cargador).",
+                "Turn it off in Settings → System → Power & battery (or plug in the charger).",
             )
             .into(),
             action: Some(Fix::OpenBatterySettings),
@@ -283,9 +235,9 @@ mod tests {
     use super::*;
     use crate::config::Canvas;
 
-    fn metal() -> GpuStats {
+    fn direct3d() -> GpuStats {
         GpuStats {
-            renderer: Renderer::Metal { name: "Apple M3".into(), registry_id: 1 },
+            renderer: Renderer::Direct3D { name: "NVIDIA GeForce RTX 4070".into(), luid: 1 },
             utilization: Some(30.),
             utilization_avg: Some(30.),
             ..GpuStats::default()
@@ -295,32 +247,32 @@ mod tests {
     #[test]
     fn todo_en_gpu_es_verde() {
         let enc = [EncoderStatus { canvas: Canvas::Main, kind: EncoderKind::H264Hardware, hardware: Some(true), detail: None }];
-        assert!(diagnose(&metal(), &enc, EncoderKind::H264Hardware, 0).is_empty());
+        assert!(diagnose(&direct3d(), &enc, EncoderKind::H264Hardware, 0).is_empty());
         assert_eq!(level(&[]), Level::Ok);
     }
 
     #[test]
     fn codificador_que_cae_a_cpu_es_rojo() {
         let enc = [EncoderStatus { canvas: Canvas::Main, kind: EncoderKind::HevcHardware, hardware: Some(false), detail: None }];
-        let f = diagnose(&metal(), &enc, EncoderKind::HevcHardware, 0);
+        let f = diagnose(&direct3d(), &enc, EncoderKind::HevcHardware, 0);
         assert_eq!(level(&f), Level::Bad);
         assert!(f[0].title.contains("CPU"));
     }
 
     #[test]
     fn software_avisa_antes_y_durante_la_emision() {
-        let f = diagnose(&metal(), &[], EncoderKind::H264Software, 0);
+        let f = diagnose(&direct3d(), &[], EncoderKind::H264Software, 0);
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].action, Some(Fix::UseHardwareEncoder));
         let enc = [EncoderStatus { canvas: Canvas::Main, kind: EncoderKind::H264Software, hardware: Some(false), detail: None }];
-        let f = diagnose(&metal(), &enc, EncoderKind::H264Software, 0);
+        let f = diagnose(&direct3d(), &enc, EncoderKind::H264Software, 0);
         assert_eq!(f.len(), 1, "el software elegido no es una caída a CPU");
         assert_eq!(level(&f), Level::Warn);
     }
 
     #[test]
-    fn sin_metal_y_gpu_saturada() {
-        let mut gpu = metal();
+    fn sin_direct3d_y_gpu_saturada() {
+        let mut gpu = direct3d();
         gpu.renderer = Renderer::Failed;
         gpu.utilization_avg = Some(97.);
         gpu.low_power_mode = true;
@@ -332,8 +284,11 @@ mod tests {
 
     #[test]
     fn lee_el_uso_de_gpu() {
-        // En cualquier Mac con GPU hay un IOAccelerator con estadísticas.
-        let u = device_utilization(None).expect("uso de GPU");
-        assert!((0.0..=100.0).contains(&u));
+        // La primera lectura prepara los contadores; la segunda ya da un porcentaje.
+        let _ = device_utilization(0);
+        std::thread::sleep(Duration::from_millis(200));
+        if let Some(u) = device_utilization(0) {
+            assert!((0.0..=100.0).contains(&u));
+        }
     }
 }

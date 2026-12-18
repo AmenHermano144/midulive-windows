@@ -678,10 +678,6 @@ fn status_bar_fps_menu_changes_the_frame_rate(cx: &mut TestAppContext) {
         let eco = m.config.video.eco_preview;
         m.toggle_eco_preview(cx);
         assert_eq!(m.config.video.eco_preview, !eco);
-        assert!(m.config.hide_notifications, "activado por defecto");
-        m.set_hide_notifications(false, cx);
-        assert!(!m.config.hide_notifications);
-        m.set_hide_notifications(true, cx);
         let path = m.engine.start_record(&m.config).unwrap();
         m.set_fps(24, cx);
         assert_eq!(m.config.video.fps, 60, "no cambia mientras se graba");

@@ -1,6 +1,6 @@
 //! Twitch Enhanced Broadcasting dentro de la sesión de emisión: la
 //! configuración se pide a Twitch en segundo plano, se crea un codificador por
-//! calidad (todos leen la salida ya compuesta de su lienzo; VideoToolbox
+//! calidad (todos leen la salida ya compuesta de su lienzo; Media Foundation
 //! escala) y una única conexión multipista. Si algo falla, Twitch emite como
 //! cualquier otro destino.
 
@@ -294,7 +294,6 @@ impl Engine {
             let encoder = VideoEncoder::new_in_group(
                 &cfg,
                 track as u8,
-                config.canvas_size(t.canvas),
                 Box::new(move |pkt| sink_hub.push(&pkt)),
                 keyframes.clone(),
             )
@@ -449,7 +448,7 @@ pub(super) fn adapt_enhanced(session: &Session, now: Instant) {
     let samples = broadcaster.queue_samples();
     let current: u32 = e.tracks.iter().map(|t| t.encoder.bitrate_kbps()).sum();
     if let Some(total) = governor.lock().step(&samples, current, now) {
-        // VideoToolbox admite como mínimo 100 kbps por pista. Distribuye sólo
+        // Media Foundation admite como mínimo 100 kbps por pista. Distribuye sólo
         // el resto del presupuesto y conserva el sobrante de cada redondeo.
         let mut available = total.saturating_sub(100 * e.tracks.len() as u32);
         let mut weight: u64 = e.tracks.iter().map(|t| u64::from(t.kbps.saturating_sub(100))).sum();
@@ -614,7 +613,7 @@ pub(super) mod tests {
         }
     }
 
-    /// De punta a punta: motor real (compositor + VideoToolbox) enviando tres
+    /// De punta a punta: motor real (compositor + Media Foundation) enviando tres
     /// calidades por una conexión multipista a un servidor RTMP local.
     #[test]
     fn multitrack_end_to_end() {

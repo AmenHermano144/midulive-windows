@@ -24,9 +24,11 @@ pub mod fs;
 pub mod input;
 pub mod media;
 pub mod ml;
+pub mod net;
 pub mod process;
 pub mod render;
 pub mod sysinfo;
+pub mod trust;
 pub mod web;
 
 use std::cell::Cell;

@@ -501,14 +501,6 @@ impl Surface {
         true
     }
 
-    /// Copia en la GPU otra textura del mismo tamaño y formato (un frame de captura).
-    pub fn copy_from(&self, gpu: &Gpu, source: &ID3D11Texture2D) {
-        let Some(tex) = &self.textures[0] else { return };
-        let ctx = gpu.context();
-        // SAFETY: misma descripción (lo garantiza quien llama con el tamaño del frame).
-        unsafe { ctx.CopyResource(tex, source) };
-    }
-
     /// Copia en la GPU un subrecurso de otra textura del mismo tamaño y formato
     /// (los decodificadores entregan frames de un array de texturas).
     pub fn copy_subresource_from(&self, gpu: &Gpu, source: &ID3D11Texture2D, subresource: u32) {
