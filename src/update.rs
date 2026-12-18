@@ -269,8 +269,10 @@ pub fn prepare(release: &Release, app: &Path, progress: &mut dyn FnMut(usize, Op
     std::fs::write(&zip_path, &zip)?;
     let unzipped = stage.join("app");
     std::fs::create_dir_all(&unzipped)?;
-    // `tar` viene con Windows 10 (1803) y descomprime zip.
-    run(Command::new("tar.exe").arg("-xf").arg(&zip_path).arg("-C").arg(&unzipped))
+    // `tar` viene con Windows 10 (1803) y descomprime zip. Con su ruta: otro
+    // `tar` del PATH (Git, MSYS) no entiende zip.
+    let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    run(Command::new(system.join("System32").join("tar.exe")).arg("-xf").arg(&zip_path).arg("-C").arg(&unzipped))
         .context(tr("No se pudo descomprimir la versión nueva", "Could not unzip the new version"))?;
     let _ = std::fs::remove_file(&zip_path);
     let entries: Vec<_> = std::fs::read_dir(&unzipped)?.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();

@@ -1,4 +1,4 @@
-# Publica una versión nueva de Midulive para Windows.
+﻿# Publica una versión nueva de Midulive para Windows.
 #
 #   .\scripts\release.ps1 0.5.0
 #

@@ -1,4 +1,4 @@
-# Regenera THIRD_PARTY_LICENSES.md con las licencias de todas las dependencias.
+﻿# Regenera THIRD_PARTY_LICENSES.md con las licencias de todas las dependencias.
 # Ejecutar tras cambiar dependencias. Requiere cargo-about:
 #   cargo install --locked cargo-about --features cli
 $ErrorActionPreference = 'Stop'

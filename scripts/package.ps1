@@ -1,4 +1,4 @@
-# Compila y empaqueta la versión de Cargo.toml para publicarla:
+﻿# Compila y empaqueta la versión de Cargo.toml para publicarla:
 #
 #   dist\Midulive-X.Y.Z-windows-x64.zip          la carpeta Midulive (el ejecutable y sus avisos legales)
 #   dist\Midulive-X.Y.Z-windows-x64.zip.sha256   su suma
@@ -44,8 +44,9 @@ Remove-Item -Recurse -Force $stage
 
 # Notas: los commits desde la versión anterior, por tipo. Los de la web (scope «web»)
 # no cambian la app y no salen.
-$previous = git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "v$version" HEAD 2>$null
-$range = if ($previous) { "$previous..HEAD" } else { 'HEAD' }
+# Sin etiquetas, `git describe` falla: todas las notas desde el principio.
+$previous = & { $ErrorActionPreference = 'Continue'; git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "v$version" HEAD 2>$null }
+$range = if ($LASTEXITCODE -eq 0 -and $previous) { "$previous..HEAD" } else { 'HEAD' }
 $subjects = git log --format=%s $range
 $out = New-Object System.Text.StringBuilder
 foreach ($section in @(@('feat', 'New'), @('fix', 'Fixes'), @('perf', 'Performance'))) {
@@ -55,7 +56,7 @@ foreach ($section in @(@('feat', 'New'), @('fix', 'Fixes'), @('perf', 'Performan
     if ($lines) { [void]$out.Append("## $title`n`n$($lines -join "`n")`n`n") }
 }
 [void]$out.Append("## Install`n`nUnzip it somewhere your user can write to (for example ``%LOCALAPPDATA%\Programs``) and open ``Midulive\Midulive.exe``. Later versions install themselves from the **Update** button.`n`nRequires 64-bit Windows 10 (1903) or Windows 11 with a Direct3D 11 graphics card.`n")
-Set-Content -Encoding utf8 $notes $out.ToString()
+[System.IO.File]::WriteAllText((Join-Path (Get-Location) $notes), $out.ToString())
 
 Write-Host "Paquete: $zip"
 Write-Host "Notas: $notes"
