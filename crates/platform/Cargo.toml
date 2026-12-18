@@ -14,6 +14,7 @@ arrayvec = "0.7.8"
 log = "0.4.35"
 parking_lot = "0.13.0"
 windows-core = "0.62"
+windows-numerics = "0.3"
 webview2-com = "0.39"
 
 [dependencies.windows]
