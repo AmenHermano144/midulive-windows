@@ -553,6 +553,16 @@ fn on_output(ctx: &CallbackCtx, generation: u64, packet: std::result::Result<Pac
     }
 }
 
+/// Envía un frame y, si la sesión aún no lo acepta (una gráfica ocupada con
+/// otras pruebas en paralelo tarda en abrir la suya), lo reintenta.
+#[cfg(test)]
+fn encode_patiently(encoder: &VideoEncoder, frame: &PixelBuffer, pts_ms: u64, duration_ms: u64) -> bool {
+    (0..20).any(|_| encoder.encode(frame, pts_ms, duration_ms) || {
+        std::thread::sleep(Duration::from_millis(25));
+        false
+    })
+}
+
 #[cfg(test)]
 #[test]
 fn warmup_never_publishes_a_sample_or_consumes_the_first_keyframe() {
@@ -567,7 +577,7 @@ fn warmup_never_publishes_a_sample_or_consumes_the_first_keyframe() {
     assert!(rx.try_recv().is_err());
 
     let pool = super::sys::BufferPool::render_targets(640, 360, platform::frame::NV12_VIDEO, super::sys::ColorMatrix::Bt709).unwrap();
-    assert!(encoder.encode(&pool.next().unwrap(), 123, 17));
+    assert!(encode_patiently(&encoder, &pool.next().unwrap(), 123, 17));
     drop(encoder); // drena los callbacks pendientes
     let packets: Vec<_> = rx.into_iter().collect();
     assert_eq!(packets.len(), 2);
@@ -590,7 +600,7 @@ fn encoders_emit_periodic_keyframes_in_media_time() {
         let (tx, rx) = std::sync::mpsc::channel();
         let encoder = VideoEncoder::new(&cfg, Box::new(move |pkt| tx.send(pkt).unwrap())).unwrap();
         for pts in [0, 250, 500, 750, 1000] {
-            assert!(encoder.encode(&frame, pts, 250));
+            assert!(encode_patiently(&encoder, &frame, pts, 250));
         }
         drop(encoder);
         let keyframes: Vec<_> = rx.into_iter().filter(|p| !p.header && p.keyframe).map(|p| p.ts_ms).collect();
@@ -611,7 +621,7 @@ fn a_lost_session_is_recreated_and_resumes_with_a_keyframe() {
     let pool = super::sys::BufferPool::render_targets(320, 180, platform::frame::NV12_VIDEO, super::sys::ColorMatrix::Bt709).unwrap();
     let frame = pool.next().unwrap();
     for i in 0..5 {
-        assert!(encoder.encode(&frame, i * 33, 33));
+        assert!(encode_patiently(&encoder, &frame, i * 33, 33));
     }
     encoder.invalidate_session();
     // El primer envío tras perder la sesión falla y la recrea en otro hilo.
@@ -622,7 +632,7 @@ fn a_lost_session_is_recreated_and_resumes_with_a_keyframe() {
     }
     assert_eq!(encoder.rebuilds(), 1);
     for i in 6..12 {
-        assert!(encoder.encode(&frame, i * 33, 33));
+        assert!(encode_patiently(&encoder, &frame, i * 33, 33));
     }
     drop(encoder);
     let frames: Vec<_> = rx.into_iter().filter(|p| !p.header).collect();

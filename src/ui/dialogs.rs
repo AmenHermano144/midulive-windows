@@ -1204,7 +1204,9 @@ impl SourceEditor {
                                 flag("fx-remove-bg", fx.remove_background, cx, |this, on, _, cx| {
                                     this.update_effects(|fx| fx.remove_background = on, cx)
                                 })
-                                .label(tr("Quitar el fondo (sin croma)", "Remove background (no chroma key)")),
+                                .label(tr("Quitar el fondo (sin croma)", "Remove background (no chroma key)"))
+                                // Windows ML viene con Windows 10 1809 o posterior.
+                                .disabled(!::platform::ml::available() && !fx.remove_background),
                             )
                             .child(
                                 flag("fx-fast-cutout", fx.fast_cutout, cx, |this, on, _, cx| {
@@ -1215,10 +1217,17 @@ impl SourceEditor {
                             ),
                     )
                     .child(hint(
-                        tr(
-                            "Windows ML recorta a la persona en la GPU. El recorte rápido gasta la mitad con bordes algo peores.",
-                            "Windows ML cuts out the person on the GPU. Fast cutout uses half as much, with slightly rougher edges.",
-                        ),
+                        if ::platform::ml::available() {
+                            tr(
+                                "Windows ML recorta a la persona en la GPU. El recorte rápido gasta la mitad con bordes algo peores.",
+                                "Windows ML cuts out the person on the GPU. Fast cutout uses half as much, with slightly rougher edges.",
+                            )
+                        } else {
+                            tr(
+                                "Esta versión de Windows no tiene Windows ML: actualiza Windows para quitar el fondo.",
+                                "This version of Windows has no Windows ML: update Windows to remove the background.",
+                            )
+                        },
                         app,
                     )),
                 app,
