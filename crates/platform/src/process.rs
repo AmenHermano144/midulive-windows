@@ -148,15 +148,79 @@ pub fn cpu_count() -> u32 {
     std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
 
-/// Memoria física total en bytes.
-pub fn total_memory() -> u64 {
+/// Núcleos físicos (sin contar hilos SMT).
+pub fn physical_cores() -> u32 {
+    use windows::Win32::System::SystemInformation::{
+        GetLogicalProcessorInformationEx, RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+    };
+    let mut size = 0u32;
+    // SAFETY: primero se pide el tamaño; después se pasa un búfer alineado de
+    // ese tamaño y se recorren sus registros por su campo `Size`, sin salir de él.
+    unsafe {
+        let _ = GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut size);
+        if size == 0 {
+            return cpu_count();
+        }
+        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+        let ptr = buf.as_mut_ptr().cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
+        if GetLogicalProcessorInformationEx(RelationProcessorCore, Some(ptr), &mut size).is_err() {
+            return cpu_count();
+        }
+        let (mut offset, mut cores) = (0usize, 0u32);
+        let base = buf.as_ptr().cast::<u8>();
+        while offset + size_of::<u32>() * 2 <= size as usize {
+            let record = &*base.add(offset).cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
+            if record.Size == 0 {
+                break;
+            }
+            cores += 1;
+            offset += record.Size as usize;
+        }
+        cores.max(1)
+    }
+}
+
+/// (memoria física total, libre) en bytes.
+pub fn memory() -> (u64, u64) {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     // SAFETY: estructura local con su tamaño en el primer campo.
     if unsafe { GlobalMemoryStatusEx(&mut status) }.is_err() {
-        return 0;
+        return (0, 0);
     }
-    status.ullTotalPhys
+    (status.ullTotalPhys, status.ullAvailPhys)
+}
+
+/// Memoria física total en bytes.
+pub fn total_memory() -> u64 {
+    memory().0
+}
+
+/// Versión comercial («24H2») y revisión (UBR) de Windows, del registro.
+pub fn os_release() -> (String, u32) {
+    let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let display = registry_string(key, "DisplayVersion").or_else(|| registry_string(key, "ReleaseId")).unwrap_or_default();
+    (display, registry_u32(key, "UBR").unwrap_or(0))
+}
+
+fn registry_u32(path: &str, value: &str) -> Option<u32> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
+    let (path, value) = (crate::wide(path), crate::wide(value));
+    let mut data = 0u32;
+    let mut size = 4u32;
+    // SAFETY: cadenas terminadas en nulo; `data` tiene los 4 bytes de `size`.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows_core::PCWSTR(path.as_ptr()),
+            windows_core::PCWSTR(value.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(std::ptr::from_mut(&mut data).cast()),
+            Some(&mut size),
+        )
+    };
+    rc.is_ok().then_some(data)
 }
 
 /// Carga de memoria del sistema (0-100 %).
@@ -214,6 +278,15 @@ impl Drop for Activity {
         // SAFETY: sin punteros.
         unsafe { SetThreadExecutionState(restore) };
     }
+}
+
+/// Usa la consola desde la que se lanzó el proceso (si hay una): el
+/// ejecutable no tiene consola propia, y así `--selftest` y las opciones de
+/// línea de comandos escriben en ella.
+pub fn attach_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: sin punteros; falla sin efectos si no hay consola padre o ya hay una.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
 /// Abre un archivo, carpeta o URL con la aplicación predeterminada.

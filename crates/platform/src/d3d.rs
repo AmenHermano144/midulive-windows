@@ -36,9 +36,7 @@ pub struct Gpu {
     pub(crate) device3: Option<ID3D11Device3>,
     /// Admite texturas NV12 como destino de render (vistas por plano).
     pub(crate) nv12_targets: bool,
-    name: String,
-    luid: u64,
-    vendor: u32,
+    info: AdapterInfo,
     manager: OnceLock<Option<(IMFDXGIDeviceManager, u32)>>,
     staging: Mutex<Vec<(StagingKey, ID3D11Texture2D)>>,
     uploads: Mutex<HashMap<(u32, u32, u32), Vec<Surface>>>,
@@ -78,7 +76,7 @@ pub fn gpu() -> Option<&'static Gpu> {
     static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
     GPU.get_or_init(|| match Gpu::create() {
         Ok(gpu) => {
-            log::info!("Direct3D 11: {} (NV12 como destino: {})", gpu.name, gpu.nv12_targets);
+            log::info!("Direct3D 11: {} (NV12 como destino: {})", gpu.info.name, gpu.nv12_targets);
             Some(gpu)
         }
         Err(e) => {
@@ -149,16 +147,14 @@ impl Gpu {
             // SAFETY: consulta de soporte de formato sin punteros propios.
             unsafe { device.CheckFormatSupport(DXGI_FORMAT_NV12) }.is_ok_and(|s| s & needed == needed)
         };
-        let (name, luid, vendor) = adapter_info(&device);
+        let info = adapter_info(&device);
         Ok(Self {
             device,
             context,
             multithread,
             device3,
             nv12_targets,
-            name,
-            luid,
-            vendor,
+            info,
             manager: OnceLock::new(),
             staging: Mutex::new(Vec::new()),
             uploads: Mutex::new(HashMap::new()),
@@ -167,17 +163,22 @@ impl Gpu {
 
     /// Nombre de la GPU («NVIDIA GeForce RTX 4070»…).
     pub fn name(&self) -> &str {
-        &self.name
+        &self.info.name
+    }
+
+    /// Todos los datos del adaptador.
+    pub fn adapter(&self) -> &AdapterInfo {
+        &self.info
     }
 
     /// LUID del adaptador (identifica la GPU en los contadores de rendimiento).
     pub fn luid(&self) -> u64 {
-        self.luid
+        self.info.luid
     }
 
     /// Id de fabricante PCI (0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel).
     pub fn vendor_id(&self) -> u32 {
-        self.vendor
+        self.info.vendor_id
     }
 
     /// El contexto inmediato con el cerrojo del dispositivo tomado.
@@ -304,15 +305,41 @@ impl Gpu {
     }
 }
 
-fn adapter_info(device: &ID3D11Device) -> (String, u64, u32) {
+/// Datos del adaptador (para los informes que piden los servicios, como Twitch).
+#[derive(Clone, Debug, Default)]
+pub struct AdapterInfo {
+    pub name: String,
+    pub luid: u64,
+    pub vendor_id: u32,
+    pub device_id: u32,
+    pub dedicated_video_memory: u64,
+    pub shared_system_memory: u64,
+    /// Versión del driver («32.0.15.6094»), si se puede leer.
+    pub driver_version: Option<String>,
+}
+
+fn adapter_info(device: &ID3D11Device) -> AdapterInfo {
     // SAFETY: consultas de solo lectura del adaptador del dispositivo.
     unsafe {
-        let Ok(dxgi) = device.cast::<IDXGIDevice>() else { return (String::new(), 0, 0) };
-        let Ok(adapter) = dxgi.GetAdapter() else { return (String::new(), 0, 0) };
-        let Ok(adapter) = adapter.cast::<IDXGIAdapter1>() else { return (String::new(), 0, 0) };
-        let desc: DXGI_ADAPTER_DESC1 = adapter.GetDesc1().unwrap_or_default();
+        let Ok(dxgi) = device.cast::<IDXGIDevice>() else { return AdapterInfo::default() };
+        let Ok(adapter) = dxgi.GetAdapter() else { return AdapterInfo::default() };
+        let Ok(adapter1) = adapter.cast::<IDXGIAdapter1>() else { return AdapterInfo::default() };
+        let desc: DXGI_ADAPTER_DESC1 = adapter1.GetDesc1().unwrap_or_default();
         let luid = ((desc.AdapterLuid.HighPart as u32 as u64) << 32) | desc.AdapterLuid.LowPart as u64;
-        (crate::from_wide(&desc.Description), luid, desc.VendorId)
+        // La versión del driver de modo usuario: 4 campos de 16 bits.
+        let driver_version = adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| {
+            let v = v as u64;
+            format!("{}.{}.{}.{}", v >> 48, (v >> 32) & 0xFFFF, (v >> 16) & 0xFFFF, v & 0xFFFF)
+        });
+        AdapterInfo {
+            name: crate::from_wide(&desc.Description),
+            luid,
+            vendor_id: desc.VendorId,
+            device_id: desc.DeviceId,
+            dedicated_video_memory: desc.DedicatedVideoMemory as u64,
+            shared_system_memory: desc.SharedSystemMemory as u64,
+            driver_version,
+        }
     }
 }
 
