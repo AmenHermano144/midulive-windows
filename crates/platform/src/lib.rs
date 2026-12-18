@@ -1,51 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright © 2026 Miguel Ángel Durán (midudev). Additional terms under
 // section 7 of the license (attribution, trademarks): see NOTICE.md.
-//! Capa segura sobre los frameworks de macOS que usa Midulive.
+//! Capa segura sobre las APIs de Windows que usa Midulive.
 //!
-//! Todo el código `unsafe` del proyecto vive en este crate: llamadas FFI
-//! (VideoToolbox, AudioToolbox, CoreMedia, IOKit, libc), métodos de
-//! Objective-C que `objc2` todavía marca como `unsafe` (no auditados),
-//! delegados (`define_class!`) y el acceso a la memoria de los `CVPixelBuffer`.
-//!
-//! Cada función pública es segura con cualquier argumento: los requisitos de
-//! cada llamada se comprueban o se garantizan aquí, y cada bloque `unsafe`
-//! explica por qué es correcto. La aplicación (`midulive`) declara
-//! `#![forbid(unsafe_code)]` y sólo usa estas APIs.
+//! Todo el código `unsafe` del proyecto vive en este crate: Direct3D 11,
+//! Media Foundation, WASAPI, Windows.Graphics.Capture, Direct2D/DirectWrite,
+//! WIC, WebView2 y Win32. Cada función pública es segura con cualquier
+//! argumento: los requisitos de cada llamada se comprueban aquí. La aplicación
+//! (`midulive`) declara `#![forbid(unsafe_code)]` y sólo usa estas APIs.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod aac;
-pub mod av;
+pub mod audio;
+pub mod camera;
 pub mod capture;
-pub mod cf;
-pub mod cg;
-pub mod ci;
-pub mod cm;
-pub mod consts;
-pub mod cv;
+pub mod com;
+pub mod d3d;
+pub mod draw;
+pub mod encode;
+pub mod frame;
 pub mod fs;
 pub mod input;
-pub mod iokit;
-pub mod metal;
+pub mod media;
+pub mod ml;
 pub mod process;
-pub mod text;
-pub mod vision;
-pub mod vt;
+pub mod render;
+pub mod sysinfo;
 pub mod web;
 
 use std::cell::Cell;
 use std::thread::LocalKey;
 
-/// Ejecuta código de Rust llamado desde el sistema (callbacks, delegados,
-/// bloques) dentro de un `autoreleasepool`. Un pánico no puede atravesar marcos
-/// de C/Objective-C: si ocurre, el hook ya lo ha registrado en disco y se
-/// devuelve el valor de reserva sin tumbar la emisión.
+/// Ejecuta código de Rust llamado desde el sistema (callbacks COM, hilos de
+/// captura). Un pánico no puede atravesar marcos de C/COM: si ocurre, el hook
+/// ya lo ha registrado en disco y se devuelve el valor de reserva sin tumbar
+/// la emisión.
 pub(crate) fn from_system_or<R>(default: R, f: impl FnOnce() -> R) -> R {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| objc2::rc::autoreleasepool(|_| f()))) {
-        Ok(value) => value,
-        Err(_) => default,
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(default)
 }
 
 pub(crate) fn from_system(f: impl FnOnce()) {
@@ -80,4 +72,15 @@ pub(crate) fn outside_callback(depth: &'static LocalKey<Cell<u32>>, name: &str, 
     } else {
         process::spawn_detached(name, teardown);
     }
+}
+
+/// Texto UTF-16 terminado en nulo para las APIs `W` de Win32.
+pub(crate) fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Texto de un búfer UTF-16 (hasta el primer nulo).
+pub(crate) fn from_wide(text: &[u16]) -> String {
+    let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..end])
 }

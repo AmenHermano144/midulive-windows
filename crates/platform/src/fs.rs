@@ -1,36 +1,70 @@
 //! Operaciones con archivos que `std` no ofrece.
 
-use std::ffi::CString;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+};
 
-fn c_path(path: &Path) -> io::Result<CString> {
-    CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "la ruta contiene un byte nulo"))
-}
-
-/// Intercambia de una vez lo que hay en `a` y en `b` (archivos o carpetas del
-/// mismo volumen): ninguna de las dos rutas llega a estar vacía, ni siquiera si
-/// el proceso muere a mitad.
+/// Intercambia lo que hay en `a` y en `b` (archivos o carpetas del mismo
+/// volumen). Windows no tiene un intercambio atómico: se hace con tres
+/// renombrados y, si falla a mitad, se deshace lo hecho.
 pub fn swap(a: &Path, b: &Path) -> io::Result<()> {
-    let (a, b) = (c_path(a)?, c_path(b)?);
-    // SAFETY: las dos rutas son cadenas C terminadas en nulo que viven hasta
-    // que vuelve la llamada, y RENAME_SWAP es una opción válida de renamex_np.
-    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+    if !b.exists() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "no existe el destino del intercambio"));
     }
+    let parked = a.with_extension(format!("swap-{}", std::process::id()));
+    rename(a, &parked)?;
+    if let Err(e) = rename(b, a) {
+        let _ = rename(&parked, a);
+        return Err(e);
+    }
+    if let Err(e) = rename(&parked, b) {
+        let _ = rename(a, b);
+        let _ = rename(&parked, a);
+        return Err(e);
+    }
+    Ok(())
 }
 
-/// Si el usuario puede escribir en `path` (crear, renombrar o borrar dentro si
-/// es una carpeta).
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (wide_path(from), wide_path(to));
+    // SAFETY: rutas UTF-16 terminadas en nulo que viven toda la llamada.
+    unsafe {
+        MoveFileExW(
+            windows_core::PCWSTR(from.as_ptr()),
+            windows_core::PCWSTR(to.as_ptr()),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    }
+    .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+}
+
+fn wide_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Si el usuario puede escribir en `path` (crear archivos dentro si es una
+/// carpeta). Se comprueba creando y borrando un archivo: los permisos de NTFS
+/// no se pueden deducir de los atributos.
 pub fn is_writable(path: &Path) -> bool {
-    let Ok(path) = c_path(path) else { return false };
-    // SAFETY: `path` es una cadena C terminada en nulo que vive hasta que
-    // vuelve la llamada; access sólo la lee.
-    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
+    if path.is_dir() {
+        let probe = path.join(format!(".midulive-write-{}", std::process::id()));
+        let ok = std::fs::write(&probe, b"").is_ok();
+        let _ = std::fs::remove_file(&probe);
+        return ok;
+    }
+    std::fs::OpenOptions::new().append(true).open(path).is_ok()
+}
+
+/// Bytes libres para el usuario en el volumen de `path`.
+pub fn free_space(path: &Path) -> Option<u64> {
+    let path = wide_path(path);
+    let mut free = 0u64;
+    // SAFETY: ruta terminada en nulo y salida local.
+    unsafe { GetDiskFreeSpaceExW(windows_core::PCWSTR(path.as_ptr()), Some(&mut free), None, None) }.ok()?;
+    Some(free)
 }
 
 #[cfg(test)]
@@ -39,8 +73,8 @@ mod tests {
 
     #[test]
     fn swaps_folders() {
-        let dir = std::env::temp_dir().join(format!("midulive-swap-{}", std::process::id()));
-        let (a, b) = (dir.join("a"), dir.join("b"));
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
         std::fs::write(a.join("version"), "1").unwrap();
@@ -48,9 +82,8 @@ mod tests {
         swap(&a, &b).unwrap();
         assert_eq!(std::fs::read_to_string(a.join("version")).unwrap(), "2");
         assert_eq!(std::fs::read_to_string(b.join("version")).unwrap(), "1");
-        assert!(swap(&a, &dir.join("missing")).is_err());
-        assert!(is_writable(&dir));
-        assert!(!is_writable(Path::new("/System")));
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(swap(&a, &dir.path().join("missing")).is_err());
+        assert!(is_writable(dir.path()));
+        assert!(free_space(dir.path()).unwrap() > 0);
     }
 }

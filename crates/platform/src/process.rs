@@ -1,17 +1,21 @@
-//! Información y ajustes del proceso: CPU, memoria, `sysctl`, entorno y
-//! actividades de energía.
+//! Información y ajustes del proceso: CPU, memoria, prioridad de hilos,
+//! versión del sistema y evitar el reposo durante la emisión.
 
-use objc2::rc::Retained;
-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
-use std::ffi::CString;
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, STILL_ACTIVE};
+use windows::Win32::System::Power::{
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, EXECUTION_STATE, SetThreadExecutionState,
+};
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+use windows::Win32::System::Threading::{
+    AvSetMmThreadCharacteristicsW, GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, GetProcessTimes, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_ABOVE_NORMAL,
+    THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_HIGHEST,
+};
 
-/// Ejecuta `work` en un hilo propio llamado `name` (con `autoreleasepool` y
-/// captura de pánicos). Si el sistema no puede crear más hilos, delega en la
-/// cola global de GCD para no perder el cierre de sesiones nativas ni bloquear
-/// un callback en curso.
+/// Ejecuta `work` en un hilo propio llamado `name` (con captura de pánicos).
+/// Si el sistema no puede crear más hilos, lo ejecuta en el que llama para no
+/// perder el cierre de sesiones nativas.
 pub fn spawn_detached(name: &str, work: impl FnOnce() + Send + 'static) {
-    use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
     use std::sync::{Arc, Mutex};
     let clean: String = name.chars().filter(|&c| c != '\0').collect();
     let slot = Arc::new(Mutex::new(Some(work)));
@@ -19,37 +23,38 @@ pub fn spawn_detached(name: &str, work: impl FnOnce() + Send + 'static) {
     let spawned = std::thread::Builder::new().name(clean).spawn(move || {
         let work = inner.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(work) = work {
+            crate::com::ensure_mta();
             crate::from_system(work);
         }
     });
     if let Err(e) = spawned {
-        log::error!("No se pudo crear el hilo {name}: {e}; se ejecuta en la cola global");
+        log::error!("No se pudo crear el hilo {name}: {e}; se ejecuta en el hilo actual");
         let work = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(work) = work {
-            DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility))
-                .exec_async(move || crate::from_system(work));
+            crate::from_system(work);
         }
     }
 }
 
-/// Segundos de CPU (usuario + sistema) que lleva consumidos el proceso.
-pub fn cpu_time_secs() -> f64 {
-    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-    // SAFETY: `usage` es una estructura rusage que getrusage rellena.
-    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
-        return 0.0;
-    }
-    // SAFETY: estructura de enteros: inicializada a cero y rellenada por el sistema.
-    let usage = unsafe { usage.assume_init() };
-    let secs = |tv: libc::timeval| tv.tv_sec as f64 + tv.tv_usec as f64 / 1e6;
-    secs(usage.ru_utime) + secs(usage.ru_stime)
+fn filetime_secs(t: FILETIME) -> f64 {
+    ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) as f64 / 1e7
 }
 
-/// Clase de calidad de servicio (QoS) de un hilo.
+/// Segundos de CPU (usuario + sistema) que lleva consumidos el proceso.
+pub fn cpu_time_secs() -> f64 {
+    let (mut created, mut exited, mut kernel, mut user) = Default::default();
+    // SAFETY: pseudo-handle del propio proceso y estructuras locales.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) }.is_err() {
+        return 0.0;
+    }
+    filetime_secs(kernel) + filetime_secs(user)
+}
+
+/// Clase de prioridad de un hilo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadQos {
-    /// Plazos de cada frame o bloque de audio: núcleos de rendimiento y
-    /// temporizadores sin holgura (un `sleep` despierta a su hora).
+    /// Plazos de cada frame o bloque de audio: MMCSS («Pro Audio» / «Capture»)
+    /// y prioridad alta.
     UserInteractive,
     /// Trabajo que alguien espera (decodificar vídeo, enviar a la red).
     UserInitiated,
@@ -57,83 +62,204 @@ pub enum ThreadQos {
     Utility,
 }
 
-/// Fija la QoS del hilo actual. Devuelve `false` si el sistema la rechaza.
+/// Fija la prioridad del hilo actual. Devuelve `false` si el sistema la rechaza.
 pub fn set_thread_qos(qos: ThreadQos) -> bool {
-    let class = match qos {
-        ThreadQos::UserInteractive => libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE,
-        ThreadQos::UserInitiated => libc::qos_class_t::QOS_CLASS_USER_INITIATED,
-        ThreadQos::Utility => libc::qos_class_t::QOS_CLASS_UTILITY,
+    let priority: THREAD_PRIORITY = match qos {
+        ThreadQos::UserInteractive => {
+            // MMCSS da al hilo la prioridad de los hilos de audio y vídeo del
+            // sistema y quita la holgura de los temporizadores.
+            let mut index = 0u32;
+            let task = crate::wide("Capture");
+            // SAFETY: cadena terminada en nulo y salida local; el handle de MMCSS
+            // se libera solo al terminar el hilo.
+            let _ = unsafe { AvSetMmThreadCharacteristicsW(windows_core::PCWSTR(task.as_ptr()), &mut index) };
+            THREAD_PRIORITY_HIGHEST
+        }
+        ThreadQos::UserInitiated => THREAD_PRIORITY_ABOVE_NORMAL,
+        ThreadQos::Utility => THREAD_PRIORITY_BELOW_NORMAL,
     };
-    // SAFETY: sólo cambia la QoS del hilo que llama; no recibe punteros.
-    unsafe { libc::pthread_set_qos_class_self_np(class, 0) == 0 }
+    // SAFETY: pseudo-handle del hilo actual.
+    unsafe { SetThreadPriority(GetCurrentThread(), priority) }.is_ok()
 }
 
-/// Memoria física del proceso («Memoria» del Monitor de Actividad), en bytes.
+/// Memoria privada comprometida por el proceso (la columna «Memoria» del
+/// Administrador de tareas), en bytes.
 pub fn phys_footprint() -> Option<u64> {
-    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
-    // SAFETY: `info` tiene el tamaño de rusage_info_v2, el formato pedido.
-    let rc = unsafe {
-        libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V2, info.as_mut_ptr().cast::<libc::rusage_info_t>())
-    };
-    // SAFETY: estructura de enteros: inicializada a cero y rellenada por el sistema.
-    (rc == 0).then(|| unsafe { info.assume_init() }.ri_phys_footprint)
-}
-
-fn sysctl_raw(name: &str, buf: Option<&mut [u8]>) -> Option<usize> {
-    let name = CString::new(name).ok()?;
-    let (ptr, mut size) = match buf {
-        Some(buf) => (buf.as_mut_ptr().cast::<libc::c_void>(), buf.len()),
-        None => (std::ptr::null_mut(), 0),
-    };
-    // SAFETY: nombre terminado en nulo; `ptr` es nulo (consulta de tamaño) o
-    // apunta a `size` bytes escribibles.
-    let rc = unsafe { libc::sysctlbyname(name.as_ptr(), ptr, &mut size, std::ptr::null_mut(), 0) };
-    (rc == 0).then_some(size)
-}
-
-/// Valor de texto de `sysctl` (`machdep.cpu.brand_string`…).
-pub fn sysctl_string(name: &str) -> Option<String> {
-    let size = sysctl_raw(name, None)?;
-    let mut buf = vec![0u8; size];
-    let size = sysctl_raw(name, Some(&mut buf))?;
-    buf.truncate(buf.iter().position(|&b| b == 0).unwrap_or(size.min(buf.len())));
-    String::from_utf8(buf).ok()
-}
-
-/// Valor numérico de `sysctl` (de 4 u 8 bytes).
-pub fn sysctl_u64(name: &str) -> Option<u64> {
-    let mut value = [0u8; 8];
-    match sysctl_raw(name, Some(&mut value))? {
-        8 => Some(u64::from_ne_bytes(value)),
-        4 => Some(u32::from_ne_bytes(value[..4].try_into().ok()?) as u64),
-        _ => None,
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    // SAFETY: la estructura EX empieza por PROCESS_MEMORY_COUNTERS y `size` es su tamaño real.
+    unsafe {
+        GetProcessMemoryInfo(GetCurrentProcess(), std::ptr::from_mut(&mut counters).cast::<PROCESS_MEMORY_COUNTERS>(), size)
+            .ok()?;
     }
+    Some(counters.PrivateUsage as u64)
 }
 
-/// Si sigue en marcha el proceso `pid` (también si es de otro usuario).
+/// Si sigue en marcha el proceso `pid`.
 pub fn is_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    if pid <= 0 {
+    if pid == 0 {
         return false;
     }
-    // SAFETY: la señal 0 no se envía: kill sólo comprueba si el proceso existe
-    // y si se le podría mandar una. `pid` es positivo, así que no apunta a un grupo.
-    let found = unsafe { libc::kill(pid, 0) } == 0;
-    found || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    // SAFETY: el handle se cierra antes de salir; `code` es local.
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut code = 0u32;
+        let alive = GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
+        let _ = CloseHandle(handle);
+        alive
+    }
 }
 
-/// Actividad de `NSProcessInfo`: dura lo que el valor.
-pub struct Activity(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+/// Versión de Windows («10.0.26100»), leída del propio kernel: `GetVersionEx`
+/// miente a los ejecutables sin manifiesto de compatibilidad.
+pub fn os_version() -> String {
+    let (major, minor, build) = os_build();
+    format!("{major}.{minor}.{build}")
+}
+
+/// (mayor, menor, compilación) de Windows.
+pub fn os_build() -> (u32, u32, u32) {
+    use windows::Wdk::System::SystemServices::RtlGetVersion;
+    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+    let mut info = OSVERSIONINFOW { dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+    // SAFETY: estructura local con su tamaño en el primer campo.
+    if unsafe { RtlGetVersion(&mut info) }.is_err() {
+        return (10, 0, 0);
+    }
+    (info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber)
+}
+
+/// Nombre comercial de Windows («Windows 11 Pro»), del registro.
+pub fn os_name() -> String {
+    let product = registry_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "ProductName").unwrap_or_default();
+    // El registro sigue diciendo «Windows 10» en Windows 11.
+    if os_build().2 >= 22000 { product.replacen("Windows 10", "Windows 11", 1) } else { product }
+}
+
+/// Modelo de la CPU («AMD Ryzen 7 7800X3D 8-Core Processor»).
+pub fn cpu_brand() -> String {
+    registry_string(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Núcleos lógicos.
+pub fn cpu_count() -> u32 {
+    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
+}
+
+/// Memoria física total en bytes.
+pub fn total_memory() -> u64 {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: estructura local con su tamaño en el primer campo.
+    if unsafe { GlobalMemoryStatusEx(&mut status) }.is_err() {
+        return 0;
+    }
+    status.ullTotalPhys
+}
+
+/// Carga de memoria del sistema (0-100 %).
+pub fn memory_load() -> u32 {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: estructura local con su tamaño en el primer campo.
+    if unsafe { GlobalMemoryStatusEx(&mut status) }.is_err() {
+        return 0;
+    }
+    status.dwMemoryLoad
+}
+
+pub(crate) fn registry_string(path: &str, value: &str) -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let (path, value) = (crate::wide(path), crate::wide(value));
+    let mut buf = [0u16; 512];
+    let mut size = (buf.len() * 2) as u32;
+    // SAFETY: cadenas terminadas en nulo; `buf` tiene `size` bytes escribibles.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows_core::PCWSTR(path.as_ptr()),
+            windows_core::PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    rc.is_ok().then(|| crate::from_wide(&buf))
+}
+
+/// Mientras existe, Windows no suspende el equipo por inactividad (y, con
+/// `keep_display`, tampoco apaga la pantalla: apagada, la captura se queda en negro).
+pub struct Activity {
+    previous: EXECUTION_STATE,
+}
 
 impl Activity {
-    pub fn begin(options: NSActivityOptions, reason: &NSString) -> Self {
-        objc2::rc::autoreleasepool(|_| Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, reason)))
+    pub fn begin(keep_display: bool) -> Self {
+        let mut flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED;
+        if keep_display {
+            flags |= ES_DISPLAY_REQUIRED;
+        }
+        // SAFETY: sin punteros; el estado es del hilo que llama (el del compositor, que vive toda la sesión).
+        let previous = unsafe { SetThreadExecutionState(flags) };
+        Self { previous }
     }
 }
 
 impl Drop for Activity {
     fn drop(&mut self) {
-        // SAFETY: es el token que devolvió beginActivityWithOptions:reason:, y se termina una vez.
-        objc2::rc::autoreleasepool(|_| unsafe { NSProcessInfo::processInfo().endActivity(&self.0) });
+        let restore = if self.previous.0 == 0 { ES_CONTINUOUS } else { self.previous | ES_CONTINUOUS };
+        // SAFETY: sin punteros.
+        unsafe { SetThreadExecutionState(restore) };
+    }
+}
+
+/// Abre un archivo, carpeta o URL con la aplicación predeterminada.
+pub fn open(target: &str) -> bool {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    crate::com::ensure_mta();
+    let (verb, target) = (crate::wide("open"), crate::wide(target));
+    // SAFETY: cadenas terminadas en nulo que viven toda la llamada.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            windows_core::PCWSTR(verb.as_ptr()),
+            windows_core::PCWSTR(target.as_ptr()),
+            windows_core::PCWSTR::null(),
+            windows_core::PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    result.0 as isize > 32
+}
+
+/// Abre el Explorador con `path` seleccionado.
+pub fn reveal(path: &std::path::Path) -> bool {
+    let mut arg = std::ffi::OsString::from("/select,");
+    arg.push(path.as_os_str());
+    std::process::Command::new("explorer.exe").arg(arg).spawn().is_ok()
+}
+
+#[allow(dead_code)]
+fn close(handle: HANDLE) {
+    // SAFETY: handle propio que no se vuelve a usar.
+    let _ = unsafe { CloseHandle(handle) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_process_and_system_info() {
+        assert!(cpu_time_secs() >= 0.0);
+        assert!(phys_footprint().unwrap() > 0);
+        assert!(is_alive(std::process::id()));
+        assert!(os_build().0 >= 10);
+        assert!(!cpu_brand().is_empty());
+        assert!(total_memory() > 0);
     }
 }
