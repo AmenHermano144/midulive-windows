@@ -13,6 +13,16 @@ thread_local! {
 /// Si el hilo ya estaba en un STA (el de la interfaz), se queda en él: las
 /// APIs que se usan aquí son libres de hilo y funcionan desde ambos.
 pub fn ensure_mta() {
+    // Si el último hilo del MTA termina, COM destruye el apartamento y los
+    // objetos cacheados (WIC, Media Foundation, WinRT) quedan colgando: se
+    // mantiene vivo durante todo el proceso.
+    static KEEP_ALIVE: OnceLock<()> = OnceLock::new();
+    KEEP_ALIVE.get_or_init(|| {
+        // SAFETY: salida local; la cookie no se libera nunca a propósito.
+        if let Ok(cookie) = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() } {
+            std::mem::forget(cookie);
+        }
+    });
     COM_READY.with(|ready| {
         if ready.get() {
             return;
