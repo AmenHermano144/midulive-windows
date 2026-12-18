@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="Midulive with a horizontal and a vertical canvas, streaming to YouTube, Twitch, Kick and TikTok">
+  <img src="docs/screenshot.png" alt="Midulive on Windows 11 with a horizontal and a vertical canvas, ready to stream to YouTube, Twitch, Kick and Instagram">
 </p>
 
 ## Features
@@ -27,6 +27,7 @@
 - **Horizontal and vertical at the same time**: a second 9:16 canvas with its own layout for TikTok, Instagram and YouTube Shorts.
 - **Twitch and YouTube built in**: sign in and the stream key sets itself. Both chats in one panel, stream title and category without leaving the app, Twitch Enhanced Broadcasting.
 - **Sources**: screen, window, camera, mic, computer audio, images, video, text, countdowns, web pages and on-screen chat.
+- **Camera background removal** without a green screen, on the GPU with Windows ML (no extra runtime to install).
 - **Hardware encoding on any GPU**: H.264 and HEVC on NVIDIA (NVENC), AMD (AMF) and Intel (Quick Sync) through Media Foundation, with a software H.264 fallback.
 - **Recording** to MP4 straight from the stream, no second encode. The file stays playable even if your PC loses power.
 - **Built for long streams**: adaptive bitrate when your upload struggles, and cameras, mics and captures that recover by themselves.
@@ -46,6 +47,7 @@ Video never touches the CPU: capture (Windows.Graphics.Capture), compositing (Di
 | Media Foundation | Cameras, video files (hardware decoding), H.264 / HEVC / AAC encoding |
 | DirectWrite · Direct2D · WIC | Text, countdowns, chat and alert cards, images |
 | WebView2 | Browser sources, rendered off-screen with transparency |
+| Windows ML (DirectML) | Person segmentation for background removal (MediaPipe Selfie Segmentation) |
 
 ## Install
 
