@@ -365,6 +365,7 @@ impl VideoEncoder {
                         log::warn!("No se pudo abrir {name} (intento {}): {e}", attempt + 1);
                         // SAFETY: suelta el MFT que se llegó a crear (o nada).
                         let _ = unsafe { activate.ShutdownObject() };
+                        bury(Grave { _transform: None, _activate: activate });
                         errors.push(format!("{name}: {e}"));
                     }
                 }
@@ -452,8 +453,41 @@ impl Drop for VideoEncoder {
     fn drop(&mut self) {
         let shared = self.shared.clone();
         let thread = self.thread.take();
-        crate::outside_callback(&DELIVERING, "midulive.encoder.close", move || close(&shared, thread));
+        crate::outside_callback(&DELIVERING, "midulive.encoder.close", move || {
+            close(&shared, thread);
+            // Sólo el MFT: lo demás (la salida, los frames) se suelta ya.
+            bury(Grave { _transform: Some(shared.mft.transform.clone()), _activate: shared.mft.activate.clone() });
+        });
     }
+}
+
+/// Referencias a un MFT cerrado que lo mantienen vivo un rato más.
+struct Grave {
+    _transform: Option<IMFTransform>,
+    _activate: IMFActivate,
+}
+
+// SAFETY: objetos COM libres de hilo (el MFT ya está cerrado); sólo se sueltan.
+unsafe impl Send for Grave {}
+
+/// Lo que tarda en soltarse del todo un MFT cerrado.
+const GRAVE_TIME: Duration = Duration::from_secs(5);
+
+/// Retiene un MFT ya cerrado unos segundos antes de soltarlo. El de NVIDIA
+/// (`nvEncMFT*.dll`) puede tener aún trabajo en la cola de Media Foundation
+/// tras `Shutdown`: si el objeto se destruye antes, ese trabajo entra en una
+/// sección crítica ya liberada y tumba el proceso.
+fn bury(grave: Grave) {
+    static GRAVES: Mutex<Vec<(Instant, Grave)>> = Mutex::new(Vec::new());
+    let now = Instant::now();
+    let expired: Vec<(Instant, Grave)> = {
+        let mut graves = GRAVES.lock();
+        graves.push((now, grave));
+        let keep = graves.iter().position(|(at, _)| now.saturating_duration_since(*at) < GRAVE_TIME).unwrap_or(graves.len());
+        graves.drain(..keep).collect()
+    };
+    // Fuera del cerrojo: soltar un MFT puede esperar al dispositivo D3D11.
+    drop(expired);
 }
 
 /// Vacía el MFT (entregando lo que quede), lo cierra y espera a su hilo.

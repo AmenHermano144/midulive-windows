@@ -325,6 +325,71 @@ pub fn preferred_languages() -> Vec<String> {
     }
 }
 
+/// Llama a `report` con el código, la dirección y la pila de una excepción
+/// nativa que no captura nadie (un acceso a memoria inválido en un driver o
+/// en código propio) justo antes de que Windows cierre el proceso: los pánicos
+/// de Rust ya los registra su hook, pero estos fallos no pasan por él. Sólo
+/// se instala una vez.
+pub fn on_crash(report: fn(&str)) {
+    use windows::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter;
+    static REPORT: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+    if REPORT.set(report).is_err() {
+        return;
+    }
+    unsafe extern "system" fn filter(info: *const windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> i32 {
+        // SAFETY: Windows pasa punteros válidos a la excepción mientras dura la llamada.
+        let (code, address) = unsafe {
+            info.as_ref().and_then(|i| i.ExceptionRecord.as_ref()).map_or((0, 0), |r| (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize))
+        };
+        if let Some(report) = REPORT.get() {
+            let stack = std::backtrace::Backtrace::force_capture();
+            let module = module_of(address).unwrap_or_else(|| "?".into());
+            let thread = std::thread::current();
+            // Los módulos de la pila, en orden: dicen qué DLL (un driver, un MFT)
+            // hizo la llamada aunque no tenga símbolos.
+            let mut modules: Vec<String> = Vec::new();
+            backtrace::trace(|frame| {
+                if let Some(name) = module_of(frame.ip() as usize)
+                    && modules.last() != Some(&name)
+                {
+                    modules.push(name);
+                }
+                true
+            });
+            report(&format!(
+                "excepción nativa {code:#010x} en {address:#x} ({module}, hilo «{}»)\nmódulos: {}\n{stack}",
+                thread.name().unwrap_or("?"),
+                modules.join(" ← "),
+            ));
+        }
+        // EXCEPTION_CONTINUE_SEARCH: Windows sigue con el cierre (y el informe de errores) de siempre.
+        0
+    }
+    // SAFETY: el filtro es una función estática que sólo lee la excepción que le pasan.
+    unsafe { SetUnhandledExceptionFilter(Some(filter)) };
+}
+
+/// Ruta de la DLL o el ejecutable que contiene `address`.
+fn module_of(address: usize) -> Option<String> {
+    use windows::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW,
+    };
+    let mut module = windows::Win32::Foundation::HMODULE::default();
+    let mut path = [0u16; 260];
+    // SAFETY: con FROM_ADDRESS el «nombre» es la dirección; sin cambiar la
+    // cuenta de referencias, el módulo no hay que soltarlo. `path` es local.
+    unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            windows_core::PCWSTR(address as *const u16),
+            &mut module,
+        )
+        .ok()?;
+        let len = GetModuleFileNameW(Some(module), &mut path) as usize;
+        (len > 0).then(|| String::from_utf16_lossy(&path[..len]))
+    }
+}
+
 /// Usa la consola desde la que se lanzó el proceso (si hay una): el
 /// ejecutable no tiene consola propia, y así `--selftest` y las opciones de
 /// línea de comandos escriben en ella.

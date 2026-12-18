@@ -135,6 +135,13 @@ pub fn init() {
         log::set_max_level(log::LevelFilter::Info);
     }
     install_panic_hook();
+    // Un fallo nativo (un acceso inválido en un driver) no pasa por el hook de
+    // pánicos: se anota igual, con la pila, antes de que Windows cierre la app.
+    platform::process::on_crash(|report| {
+        eprintln!("[ERROR] {report}");
+        log::error!("{report}");
+        flush();
+    });
 }
 
 /// Escribe lo que quede en la cola. Para antes de `process::exit`, que no

@@ -3967,6 +3967,7 @@ name = "midulive-platform"
 version = "0.1.0"
 dependencies = [
  "arrayvec",
+ "backtrace",
  "log",
  "parking_lot 0.13.0",
  "tempfile",

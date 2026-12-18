@@ -1586,6 +1586,7 @@ pub fn countdown_size(countdown: &Countdown) -> Option<(f32, f32)> {
 
 #[cfg(test)]
 fn test_gpu() -> GpuResources {
+    platform::process::on_crash(|report| eprintln!("[ERROR] {report}"));
     GpuResources::prepare().expect("Direct3D 11")
 }
 
