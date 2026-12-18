@@ -16,6 +16,7 @@ parking_lot = "0.13.0"
 windows-core = "0.62"
 windows-numerics = "0.3"
 webview2-com = "0.39"
+windows-numerics = "0.3"
 
 [dependencies.windows]
 version = "0.62"
@@ -32,6 +33,9 @@ features = [
     "Security_Authorization_AppCapabilityAccess",
     "Storage",
     "Storage_Streams",
+    "System",
+    "UI",
+    "UI_Composition",
     "Wdk_System_SystemServices",
     "Win32_Devices_Display",
     "Win32_Devices_FunctionDiscovery",
