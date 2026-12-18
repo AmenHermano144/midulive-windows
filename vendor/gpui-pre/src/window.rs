@@ -1144,6 +1144,7 @@ impl FrameIndex for PaintIndex {
             self.mouse_listeners_index,
             self.input_handlers_index,
             self.cursor_styles_index,
+            self.window_controls_index,
             self.accessed_element_states_index,
             self.tab_handle_index,
         ]
@@ -1162,6 +1163,7 @@ impl FrameIndex for PaintIndex {
             mouse_listeners_index: at(self.mouse_listeners_index, old.mouse_listeners_index, new.mouse_listeners_index),
             input_handlers_index: at(self.input_handlers_index, old.input_handlers_index, new.input_handlers_index),
             cursor_styles_index: at(self.cursor_styles_index, old.cursor_styles_index, new.cursor_styles_index),
+            window_controls_index: at(self.window_controls_index, old.window_controls_index, new.window_controls_index),
             accessed_element_states_index: at(
                 self.accessed_element_states_index,
                 old.accessed_element_states_index,
@@ -1181,6 +1183,7 @@ pub(crate) struct PaintIndex {
     mouse_listeners_index: usize,
     input_handlers_index: usize,
     cursor_styles_index: usize,
+    window_controls_index: usize,
     accessed_element_states_index: usize,
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
@@ -4466,6 +4469,7 @@ impl Window {
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
             cursor_styles_index: self.next_frame.cursor_styles.len(),
+            window_controls_index: self.next_frame.window_control_hitboxes.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
             line_layout_index: self.text_system.layout_index(),
@@ -4485,6 +4489,15 @@ impl Window {
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
                 [range.start.cursor_styles_index..range.end.cursor_styles_index]
+                .iter()
+                .cloned(),
+        );
+        // Las zonas de arrastrar/minimizar/maximizar/cerrar de Windows (WM_NCHITTEST):
+        // sin copiarlas, una barra de título dentro de una vista cacheada deja de
+        // responder en cuanto se repinta desde la caché.
+        self.next_frame.window_control_hitboxes.extend(
+            self.rendered_frame.window_control_hitboxes
+                [range.start.window_controls_index..range.end.window_controls_index]
                 .iter()
                 .cloned(),
         );

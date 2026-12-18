@@ -1,6 +1,6 @@
 # gpui-pre 0.3.12 parcheado
 
-Copia de `gpui-pre` 0.3.12 (crates.io) con dos cambios de rendimiento. Sólo incluye lo
+Copia de `gpui-pre` 0.3.12 (crates.io) con dos cambios de rendimiento y dos para Windows. Sólo incluye lo
 necesario para compilar la librería (sin ejemplos, tests ni benchmarks). Archivos tocados:
 `src/tab_stop.rs`, `src/view.rs`, `src/window.rs` y `src/text_system/line_layout.rs`.
 
@@ -52,6 +52,15 @@ mientras se rehace el panel sigue recibiendo clics y abre su menú).
 GPUI incrusta su manifiesto en el ejecutable de la app (sólo puede haber uno). Se le
 añaden `activeCodePage` UTF-8 (rutas y textos con acentos en las APIs `A`) y
 `longPathAware` (rutas de más de 260 caracteres en grabaciones e imágenes).
+
+## 4. Controles de ventana en vistas cacheadas (`window.rs`)
+
+En Windows, arrastrar la ventana y los botones minimizar/maximizar/cerrar dependen de las
+zonas que la barra de título registra con `insert_window_control_hitbox` (GPUI las usa para
+responder a `WM_NCHITTEST`). `reuse_paint` copiaba hitboxes, cursores y listeners de un
+tramo reutilizado, pero no esas zonas: como la barra superior de Midulive es una vista
+cacheada, al segundo frame dejaban de existir y la barra no respondía. `PaintIndex` lleva
+ahora `window_controls_index` y `reuse_paint` las copia como el resto (busca «WM_NCHITTEST»).
 
 ## Al actualizar gpui-kit
 
