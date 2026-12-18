@@ -966,8 +966,8 @@ impl MainView {
         self.settings_changed(cx);
     }
 
-    /// El tap se crea al asignar el primer botón (y entonces macOS pide el
-    /// permiso de Accesibilidad); después sólo cambia qué botones captura.
+    /// El hook se instala al asignar el primer botón; después sólo cambia qué
+    /// botones captura.
     fn apply_mouse_buttons(&mut self, cx: &mut Context<Self>) {
         let wanted = self.mouse_learning || !self.config.mouse_buttons.is_empty();
         // En los tests no se toca el ratón del sistema.
@@ -1440,31 +1440,11 @@ impl MainView {
         pages
     }
 
-    /// Abre `live_pages` en una ventana nueva de Helium.
-    fn open_live_pages(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let pages = self.live_pages(cx);
-        if pages.is_empty() {
-            return;
+    /// Abre `live_pages` en el navegador predeterminado.
+    fn open_live_pages(&self, _window: &mut Window, cx: &mut Context<Self>) {
+        for page in self.live_pages(cx) {
+            cx.open_url(&page);
         }
-        let mut open = std::process::Command::new("/usr/bin/open");
-        // `-n`: con Helium ya abierto, `open` ignoraría los argumentos; Helium los pasa a su instancia.
-        open.args(["-n", "-a", "Helium", "--args", "--new-window"]).args(pages);
-        let opened = cx.background_spawn(async move { open.output() });
-        cx.spawn_in(window, async move |this, cx| {
-            let error = match opened.await {
-                Ok(out) if out.status.success() => return,
-                Ok(out) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
-                Err(e) => e.to_string(),
-            };
-            this.update_in(cx, |_, window, cx| {
-                window.push_notification(
-                    Notification::error(error).title(tr("No se pudo abrir Helium", "Couldn't open Helium")),
-                    cx,
-                );
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Lo que conviene revisar antes de emitir: micrófono silenciado o sin
@@ -3529,7 +3509,7 @@ impl Dock {
             .tooltip(tr("Dispositivo de entrada", "Input device"))
             .dropdown_menu(move |mut menu, _, cx| {
                 // Usa la caché refrescada cada segundo en segundo plano para no bloquear
-                // el hilo de la UI en CoreAudio al abrir el menú.
+                // el hilo de la UI en WASAPI al abrir el menú.
                 let (mics, default, current) = weak
                     .read_with(cx, |m, _| (m.mics.clone(), m.default_mic.clone(), m.config.audio.mic_device.clone()))
                     .unwrap_or_default();
@@ -3599,10 +3579,10 @@ impl Dock {
                                                 Tooltip::new(tr(
                                                     "La señal ya llega recortada del micrófono o de la interfaz. \
                                                      Baja su ganancia de entrada (o el volumen de entrada en \
-                                                     Ajustes del Sistema → Sonido) hasta que deje de aparecer.",
+                                                     Configuración → Sistema → Sonido) hasta que deje de aparecer.",
                                                     "The signal is already clipped when it leaves the microphone \
                                                      or the interface. Lower its input gain (or the input volume \
-                                                     in System Settings → Sound) until this goes away.",
+                                                     in Settings → System → Sound) until this goes away.",
                                                 ))
                                                 .build(window, cx)
                                             }),
@@ -3663,14 +3643,14 @@ impl Dock {
             .child(channel(
                 "mute-system",
                 tr("Audio del sistema", "System audio"),
-                // No hay dispositivo que elegir: se captura la mezcla de todo el Mac.
+                // No hay dispositivo que elegir: se captura la mezcla de todo el PC.
                 div()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .truncate()
                     .child(tr(
-                        "Todo lo que suena en el Mac (excepto Midulive)",
-                        "Everything playing on the Mac (except Midulive)",
+                        "Todo lo que suena en el PC",
+                        "Everything playing on the PC",
                     ))
                     .into_any_element(),
                 audio.system_enabled,

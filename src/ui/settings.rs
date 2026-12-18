@@ -110,7 +110,7 @@ fn section_lead(ix: usize) -> &'static str {
         0 => tr("Adónde va el directo y con qué clave.", "Where your stream goes, and with which key."),
         1 => tr("Cómo se codifican el vídeo y el audio de la emisión.", "How the stream's video and audio are encoded."),
         2 => tr("Resolución, fotogramas y lienzo vertical.", "Resolution, frame rate and the vertical canvas."),
-        3 => tr("Micrófono y sonido del Mac.", "Microphone and Mac sound."),
+        3 => tr("Micrófono y sonido del PC.", "Microphone and PC sound."),
         4 => tr("Dónde y con qué calidad se guardan las grabaciones.", "Where recordings go, and at what quality."),
         _ => tr("Idioma, notificaciones y botones del ratón.", "Language, notifications and mouse buttons."),
     }
@@ -621,9 +621,9 @@ fn twitch_block(ix: usize, dest: &Destination, main: &Entity<MainView>, m: &Main
                 .child(Switch::new(("enhanced", ix)).small().checked(dest.enhanced).on_change(set_twitch(&main, id, TwitchOption::Enhanced))),
         )
         .child(hint(tr(
-            "Midulive codifica aquí las calidades que pide Twitch (en el Media Engine, sin CPU) y las envía juntas: \
+            "Midulive codifica aquí las calidades que pide Twitch (en la gráfica, sin CPU) y las envía juntas: \
              tus espectadores eligen calidad sin depender de la transcodificación de Twitch.",
-            "Midulive encodes the qualities Twitch asks for here (on the Media Engine, no CPU) and sends them \
+            "Midulive encodes the qualities Twitch asks for here (on the graphics card, no CPU) and sends them \
              together: your viewers pick a quality without relying on Twitch transcoding.",
         )))
         .when(dest.enhanced, |el| {
@@ -771,8 +771,8 @@ impl SettingsView {
                 )
                 .child(footnote(
                     tr(
-                        "Las claves se guardan sólo en este Mac (archivo con permisos 600).",
-                        "Keys are stored only on this Mac (file with 600 permissions).",
+                        "Las claves se guardan sólo en este PC, en tu carpeta de usuario.",
+                        "Keys are stored only on this PC, in your user folder.",
                     ),
                     cx,
                 )),
@@ -1248,12 +1248,12 @@ impl SettingsView {
                 cx,
             ))
             .child(group(
-                tr("Sonido del Mac", "Mac sound"),
+                tr("Sonido del PC", "PC sound"),
                 [row(
                     tr("Audio del sistema", "System audio"),
                     Some(tr(
-                        "Captura lo que suena en el Mac (requiere el permiso de grabación de pantalla). El audio de Midulive se excluye.",
-                        "Captures what plays on the Mac (needs the screen recording permission). Midulive's own audio is left out.",
+                        "Captura lo que suena en la salida de audio predeterminada, y la sigue si cambia (auriculares, altavoces).",
+                        "Captures what plays on the default audio output, and follows it when it changes (headphones, speakers).",
                     )),
                     Switch::new("system-enabled").checked(audio.system_enabled).on_change(on(main, |m, on: &bool, _, cx| {
                         m.config.audio.system_enabled = *on;
@@ -1290,7 +1290,7 @@ impl SettingsView {
                 .detach();
             },
         ));
-        let reveal = Button::new("reveal-dir").ghost().small().icon(IconName::FolderOpen).tooltip(tr("Abrir en Finder", "Open in Finder")).on_click(
+        let reveal = Button::new("reveal-dir").ghost().small().icon(IconName::FolderOpen).tooltip(tr("Abrir en el Explorador", "Open in File Explorer")).on_click(
             on(&main, |m, _: &ClickEvent, _, cx| cx.open_with_system(std::path::Path::new(&m.config.output.record_dir))),
         );
         let app: &App = cx;
@@ -1455,7 +1455,6 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
-        let missing_permission = (learning || !bindings.is_empty()) && !::platform::input::has_permission();
         let language = m.config.ui.language;
         let languages = crate::i18n::Language::ALL.iter().map(|l| (l.label().to_string(), *l)).collect();
         let check_updates = m.config.check_updates;
@@ -1488,31 +1487,6 @@ impl SettingsView {
                 v_flex()
                     .gap_2()
                     .child(group_title(tr("Botones del ratón", "Mouse buttons"), cx))
-                    .when(missing_permission, |el| {
-                        // El aviso se va solo al volver a la app con el permiso
-                        // dado: la ventana se repinta al activarse.
-                        el.child(
-                            notice(
-                                tr(
-                                    "Falta el permiso de Accesibilidad: actívalo para Midulive en Ajustes del Sistema.",
-                                    "Accessibility permission missing: turn it on for Midulive in System Settings.",
-                                ),
-                                cx,
-                            )
-                            .child(
-                                Button::new("mouse-permission")
-                                    .xsmall()
-                                    .outline()
-                                    .flex_none()
-                                    .icon(IconName::ExternalLink)
-                                    .label(tr("Dar permiso", "Grant permission"))
-                                    .on_click(|_, _, cx| {
-                                        ::platform::input::request_permission();
-                                        cx.open_url(::platform::input::PERMISSION_SETTINGS_URL);
-                                    }),
-                            ),
-                        )
-                    })
                     .child(card(rows, cx))
                     .child(footnote(
                         tr(
@@ -1537,7 +1511,7 @@ impl SettingsView {
     }
 }
 
-/// Nombre de un botón del ratón por su `buttonNumber` de macOS.
+/// Nombre de un botón del ratón por su número (ver `platform::input`).
 fn mouse_button_name(button: i64) -> String {
     match button {
         2 => tr("Rueda (clic central)", "Wheel (middle click)").into(),

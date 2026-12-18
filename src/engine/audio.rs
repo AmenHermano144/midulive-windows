@@ -1,4 +1,4 @@
-//! Mezclador de audio (48 kHz estéreo float) y codificador AAC-LC (AudioToolbox).
+//! Mezclador de audio (48 kHz estéreo float) y codificador AAC-LC (Media Foundation).
 
 use super::flv::{self, MediaPacket};
 use super::voice::{ClipDetector, LIMITER_LOOKAHEAD, Limiter, VoiceChain};
@@ -743,7 +743,7 @@ impl Mixer {
                     let now = Instant::now();
                     let discontinuity = now.saturating_duration_since(deadline) > Duration::from_millis(250);
                     if discontinuity {
-                        // Se retoma el último bloque completo, incluso tras la suspensión del Mac.
+                        // Se retoma el último bloque completo, incluso tras la suspensión del PC.
                         let elapsed = now.saturating_duration_since(origin).as_nanos();
                         index = ((elapsed * u128::from(SAMPLE_RATE) / block_ns) as u64).saturating_sub(1);
                     }
@@ -972,7 +972,7 @@ mod tests {
     #[test]
     fn timed_samples_absorb_callback_jitter_without_clicks_and_keep_real_gaps() {
         let block = Instant::now();
-        // Simula paquetes de 512 muestras con jitter típico de ScreenCaptureKit/CoreMedia (±3 muestras):
+        // Simula paquetes de 512 muestras con jitter típico de una captura del sistema (±3 muestras):
         // la señal debe salir exactamente continua, sin ceros insertados ni muestras recortadas.
         let input = AudioInput::default();
         let total = BLOCK_FRAMES * 4;

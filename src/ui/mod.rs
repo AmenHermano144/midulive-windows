@@ -431,7 +431,7 @@ pub fn dropdown<T: Clone + PartialEq + 'static>(
         .into_any_element()
 }
 
-/// Pide un archivo (o, con `directory`, una carpeta) con el diálogo de macOS.
+/// Pide un archivo (o, con `directory`, una carpeta) con el diálogo de Windows.
 /// `None` si se cancela.
 pub fn pick_path(cx: &App, directory: bool, prompt: &'static str) -> impl Future<Output = Option<PathBuf>> + use<> {
     let paths = cx.prompt_for_paths(PathPromptOptions {

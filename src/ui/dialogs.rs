@@ -110,8 +110,8 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
                     if !is_supported_video(&path) {
                         window.push_notification(
                             Notification::warning(tr(
-                                "macOS sólo reproduce MP4, MOV y M4V. Convierte el archivo a uno de esos formatos.",
-                                "macOS only plays MP4, MOV and M4V. Convert the file to one of those formats.",
+                                "Windows reproduce MP4, MOV, M4V, MKV, WMV, AVI y WebM. Convierte el archivo a uno de esos formatos.",
+                                "Windows plays MP4, MOV, M4V, MKV, WMV, AVI and WebM. Convert the file to one of those formats.",
                             ))
                             .title(tr("Formato de vídeo no compatible", "Unsupported video format")),
                             cx,
@@ -163,10 +163,11 @@ fn name_from_file(path: &std::path::Path, fallback: &str) -> String {
     path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(fallback.into())
 }
 
-/// Contenedores que AVFoundation sabe abrir.
+/// Contenedores que Media Foundation sabe abrir.
 fn is_supported_video(path: &std::path::Path) -> bool {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2")
+    // Lo que abre Media Foundation sin extensiones de la Microsoft Store.
+    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2" | "mkv" | "wmv" | "asf" | "avi" | "webm")
 }
 
 /// Una pantalla tal y como se ofrece para elegirla.
@@ -189,7 +190,7 @@ impl ScreenOption {
     }
 }
 
-/// Pantallas con el nombre que les da macOS. Llamar en el hilo de UI.
+/// Pantallas con el nombre de su monitor.
 fn screen_options(displays: &[DisplayInfo]) -> Vec<ScreenOption> {
     label_screens(displays, &devices::display_names(), devices::main_display_id())
 }
@@ -1225,8 +1226,8 @@ impl SourceEditor {
                     )
                     .child(hint(
                         tr(
-                            "Vision recorta a la persona en el Neural Engine. El recorte rápido gasta la mitad de CPU con bordes algo peores.",
-                            "Vision cuts out the person on the Neural Engine. Fast cutout uses half the CPU, with slightly rougher edges.",
+                            "Windows ML recorta a la persona en la GPU. El recorte rápido gasta la mitad con bordes algo peores.",
+                            "Windows ML cuts out the person on the GPU. Fast cutout uses half as much, with slightly rougher edges.",
                         ),
                         app,
                     )),

@@ -947,7 +947,7 @@ impl Mask {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Effects {
-    /// Recorta a la persona con Vision (sin croma).
+    /// Recorta a la persona con Windows ML (sin croma).
     pub remove_background: bool,
     /// Recorte más ligero: la mitad de CPU a cambio de bordes algo peores.
     pub fast_cutout: bool,
@@ -1678,10 +1678,10 @@ pub struct Config {
     /// Cliente OAuth de Google con el que se inicia sesión en YouTube.
     pub youtube_client: YouTubeClient,
     /// Botones extra del ratón asignados en Ajustes → Ratón. Funcionan aunque
-    /// la app esté en segundo plano (con el permiso de Accesibilidad).
+    /// la app esté en segundo plano.
     pub mouse_buttons: Vec<MouseBinding>,
-    /// Los avisos de macOS no salen en las capturas de pantalla ni en el audio
-    /// del sistema (Ajustes → General). Activado por defecto.
+    /// Heredado de la versión de macOS (ocultar sus avisos en las capturas). En
+    /// Windows no se usa; se conserva para leer y guardar los perfiles sin perderlo.
     pub hide_notifications: bool,
     /// Buscar versiones nuevas al abrir la app y cada pocas horas (Ajustes →
     /// General). Activado por defecto; sólo se instalan al pedirlo.
@@ -1701,7 +1701,7 @@ fn version_before_whats_new() -> String {
 /// Un botón extra del ratón y lo que hace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MouseBinding {
-    /// `buttonNumber` de macOS: 2 es la rueda, 3 y 4 los laterales.
+    /// 2 es la rueda, 3 y 4 los laterales (la numeración de la versión de macOS).
     pub button: i64,
     pub action: MouseAction,
 }

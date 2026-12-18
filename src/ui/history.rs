@@ -171,7 +171,7 @@ impl History {
     }
 
     /// Aplica `fix` al estado registrado y a todos los pasos sin crear ninguno:
-    /// para lo que no es una edición del usuario, como el id que macOS da a una
+    /// para lo que no es una edición del usuario, como el id que Windows da a una
     /// pantalla. `fix` devuelve si ha cambiado la fuente.
     pub fn patch(&mut self, fix: impl Fn(&mut Source) -> bool) {
         let snapshots = std::iter::once(&mut self.base).chain(self.undo.iter_mut()).chain(self.redo.iter_mut());

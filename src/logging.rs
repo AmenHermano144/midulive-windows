@@ -31,7 +31,7 @@ static PENDING: OnceLock<Receiver<String>> = OnceLock::new();
 
 impl log::Log for Logger {
     fn enabled(&self, meta: &log::Metadata) -> bool {
-        // Lo informativo, sólo de la app y de su capa sobre macOS (`platform`).
+        // Lo informativo, sólo de la app y de su capa sobre Windows (`platform`).
         meta.level() <= log::Level::Warn || ["midulive", "platform"].iter().any(|t| meta.target().starts_with(t))
     }
 

@@ -138,16 +138,6 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if swallow { LRESULT(1) } else { next() }
 }
 
-/// Windows no pide permiso para capturar el ratón.
-pub fn has_permission() -> bool {
-    true
-}
-
-/// No hay panel de permisos que abrir.
-pub const PERMISSION_SETTINGS_URL: &str = "ms-settings:mousetouchpad";
-
-pub fn request_permission() {}
-
 #[cfg(test)]
 mod tests {
     use super::*;

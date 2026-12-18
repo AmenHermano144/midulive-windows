@@ -348,7 +348,7 @@ fn with_config_id(key: &str, user_key: &str, config_id: &str) -> String {
 /// Cuánto se espera de entrada a una pista atrasada antes de enviar sin ella.
 const MAX_WAIT: Duration = Duration::from_millis(250);
 /// Hasta dónde crece esa espera si una pista llega tarde una y otra vez (un
-/// Media Engine muy cargado): unos cientos de ms más de latencia en Twitch
+/// codificador de la gráfica muy cargado): unos cientos de ms más de latencia en Twitch
 /// son mejor que una calidad congelada pidiendo keyframes que también llegan tarde.
 const MAX_WAIT_CAP: Duration = Duration::from_secs(1);
 const WAIT_DECAY_AFTER: Duration = Duration::from_secs(60);

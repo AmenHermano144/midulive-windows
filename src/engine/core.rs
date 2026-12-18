@@ -845,7 +845,7 @@ impl Engine {
     /// micro elegido cuando se enchufa, vuelve al predeterminado si se
     /// desenchufa y recupera una cámara que se desconecta, se para o se cuelga.
     /// En directo no cambia al nuevo predeterminado del sistema mientras el
-    /// abierto funcione. Las consultas a CoreAudio/AVFoundation se hacen fuera
+    /// abierto funcione. Las consultas a WASAPI/Media Foundation se hacen fuera
     /// de los cerrojos del motor para no frenar el compositor ni la interfaz.
     pub fn check_audio_devices(&self) {
         use super::devices::AvCapture;
@@ -1613,7 +1613,7 @@ impl RenderInput {
 
 /// Entradas resueltas para una escena y un lienzo. Sólo las fuentes que se ven
 /// invalidan el frame. Una fuente con máscara sigue la generación del par
-/// (imagen, máscara) en cuanto Vision entrega su primer resultado.
+/// (imagen, máscara) en cuanto el modelo entrega su primer resultado.
 struct RenderScene {
     original: Arc<Scene>,
     layout: Arc<Scene>,

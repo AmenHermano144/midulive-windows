@@ -413,7 +413,7 @@ impl Compositor {
             return;
         }
         cache.last_trim = Some(now);
-        // Como los niveles de presión de memoria de macOS: 1 normal, 2 aviso, 4 crítico.
+        // Niveles como los de presión de memoria de la versión de macOS: 1 normal, 2 aviso, 4 crítico.
         let pressure = match platform::process::memory_load() {
             95.. => 4,
             85.. => 2,
