@@ -387,6 +387,12 @@ impl BufferPool {
         Self::with_usage(width, height, pixel_format, ColorMatrix::Bt709, Some(SurfaceUse::Copy))
     }
 
+    /// Como [`BufferPool::gpu_copies`], con la matriz de color del origen (vídeos BT.601).
+    pub(crate) fn gpu_copies_with_matrix(width: u32, height: u32, pixel_format: u32, matrix: ColorMatrix) -> Option<Self> {
+        gpu()?;
+        Self::with_usage(width, height, pixel_format, matrix, Some(SurfaceUse::Copy))
+    }
+
     fn with_usage(width: u32, height: u32, fourcc: u32, matrix: ColorMatrix, usage: Option<SurfaceUse>) -> Option<Self> {
         if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
             return None;
